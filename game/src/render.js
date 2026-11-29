@@ -28,12 +28,24 @@ function lerp(a, b, t) {
   return a + (b - a) * t;
 }
 
-/** The whole frame: sky, hills, terrain, parts, dust, ghost preview. */
+/** The whole frame: sky, hills, terrain, parts, dust, ghost preview.
+ * `view.zoom` is a world rect the screenshot shots use to crop to the
+ * action (flight, build, cover): the camera scales it to fill the canvas,
+ * so the subject is large instead of lost in empty sky. Normal play never
+ * sets it, so input mapping is untouched. */
 export function drawScene(ctx, world, view) {
   const { width, height } = WORLD;
   ctx.save();
+  // Screen shake first (screen pixels), then the camera: shaking after
+  // the zoom would multiply the shake by the zoom factor.
   if (world.engine.shake > 0.3) {
     ctx.translate((Math.random() - 0.5) * world.engine.shake, (Math.random() - 0.5) * world.engine.shake);
+  }
+  if (view.zoom) {
+    const z = view.zoom;
+    const scale = Math.min(width / z.w, height / z.h);
+    ctx.translate((width - z.w * scale) / 2 - z.x * scale, (height - z.h * scale) / 2 - z.y * scale);
+    ctx.scale(scale, scale);
   }
   drawSky(ctx, world, width, height);
   drawHills(ctx, world, width, height);
@@ -49,10 +61,12 @@ export function drawScene(ctx, world, view) {
 /** One dusk sky per challenge, so the four screenshots do not share an
  * identical backdrop: same dusk family, different sun and tint. */
 const SKIES = {
-  yard: { top: '#2c2a55', mid: '#6b4a7a', low: '#c96f4a', bot: '#e8a35c', sunX: 1020, sunY: 150, stars: 24, far: '#4a3a63', near: '#3a2f4e' },
-  bridge: { top: '#1f2a52', mid: '#4a6a8a', low: '#d98a4a', bot: '#f2b25c', sunX: 240, sunY: 130, stars: 12, far: '#3a4a63', near: '#2f3a4e' },
-  tower: { top: '#3a1f4d', mid: '#7a3a6e', low: '#c94a6e', bot: '#e86a5c', sunX: 1080, sunY: 110, stars: 30, far: '#4a2f52', near: '#3a2340' },
-  demo: { top: '#14122a', mid: '#3a2a55', low: '#8a4a5a', bot: '#c97a4a', sunX: 180, sunY: 180, stars: 40, far: '#2f2440', near: '#241c33' },
+  // hillFar/hillNear: [amplitude, frequency] of each hill silhouette, so
+  // every challenge has its own horizon. clouds: how many drift across.
+  yard: { top: '#2c2a55', mid: '#6b4a7a', low: '#c96f4a', bot: '#e8a35c', sunX: 1020, sunY: 150, stars: 24, far: '#4a3a63', near: '#3a2f4e', hillFar: [46, 0.006], hillNear: [26, 0.009], clouds: 5 },
+  bridge: { top: '#1f2a52', mid: '#4a6a8a', low: '#d98a4a', bot: '#f2b25c', sunX: 240, sunY: 130, stars: 12, far: '#3a4a63', near: '#2f3a4e', hillFar: [60, 0.004], hillNear: [18, 0.012], clouds: 3 },
+  tower: { top: '#3a1f4d', mid: '#7a3a6e', low: '#c94a6e', bot: '#e86a5c', sunX: 1080, sunY: 110, stars: 30, far: '#4a2f52', near: '#3a2340', hillFar: [30, 0.010], hillNear: [34, 0.007], clouds: 7 },
+  demo: { top: '#14122a', mid: '#3a2a55', low: '#8a4a5a', bot: '#c97a4a', sunX: 180, sunY: 180, stars: 40, far: '#2f2440', near: '#241c33', hillFar: [50, 0.008], hillNear: [22, 0.011], clouds: 4 },
 };
 
 function skyFor(world) {
@@ -67,7 +81,7 @@ function drawSky(ctx, world, width, height) {
   sky.addColorStop(0.75, palette.low);
   sky.addColorStop(1, palette.bot);
   ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, width, height);
+  ctx.fillRect(-60, -60, width + 120, height + 120);
   // Low sun.
   const sun = ctx.createRadialGradient(palette.sunX, palette.sunY, 10, palette.sunX, palette.sunY, 120);
   sun.addColorStop(0, 'rgba(255, 226, 160, 0.95)');
@@ -79,9 +93,9 @@ function drawSky(ctx, world, width, height) {
   ctx.beginPath();
   ctx.arc(palette.sunX, palette.sunY, 34, 0, Math.PI * 2);
   ctx.fill();
-  // Drifting clouds.
+  // Drifting clouds (count differs per challenge).
   ctx.fillStyle = 'rgba(255, 220, 200, 0.20)';
-  for (let i = 0; i < 5; i += 1) {
+  for (let i = 0; i < palette.clouds; i += 1) {
     const cx = ((i * 290 + world.time * 6) % 1500) - 120;
     const cy = 70 + i * 34;
     ctx.beginPath();
@@ -100,12 +114,12 @@ function drawSky(ctx, world, width, height) {
 
 function drawHills(ctx, world, width, height) {
   const palette = skyFor(world);
-  // Far hills.
+  // Far hills (silhouette differs per challenge).
   ctx.fillStyle = palette.far;
   ctx.beginPath();
   ctx.moveTo(0, 560);
   for (let x = 0; x <= width; x += 80) {
-    ctx.lineTo(x, 520 + Math.sin(x * 0.006 + 1.2) * 46);
+    ctx.lineTo(x, 520 + Math.sin(x * palette.hillFar[1] + 1.2) * palette.hillFar[0]);
   }
   ctx.lineTo(width, height);
   ctx.lineTo(0, height);
@@ -115,7 +129,7 @@ function drawHills(ctx, world, width, height) {
   ctx.beginPath();
   ctx.moveTo(0, 600);
   for (let x = 0; x <= width; x += 64) {
-    ctx.lineTo(x, 585 + Math.sin(x * 0.009 + 4.0) * 26);
+    ctx.lineTo(x, 585 + Math.sin(x * palette.hillNear[1] + 4.0) * palette.hillNear[0]);
   }
   ctx.lineTo(width, height);
   ctx.lineTo(0, height);
@@ -138,11 +152,17 @@ function drawTerrain(ctx, world) {
     ctx.fillStyle = '#5d4630';
     ctx.fillRect(-40, WORLD.groundY, 1360, 100);
     drawGrass(ctx, -40, WORLD.groundY, 1360);
-    // The castle hill.
+    // The castle hill: a flat-topped mound whose top matches the physics
+    // box (flat at y=572, x 775-985), sloping down to the ground.
     ctx.fillStyle = '#6b5138';
     ctx.beginPath();
-    ctx.ellipse(880, WORLD.groundY + 8, 130, 46, 0, Math.PI, 0);
+    ctx.moveTo(745, WORLD.groundY);
+    ctx.lineTo(775, 572);
+    ctx.lineTo(985, 572);
+    ctx.lineTo(1015, WORLD.groundY);
+    ctx.closePath();
     ctx.fill();
+    drawGrass(ctx, 775, 572, 210);
   } else {
     ctx.fillRect(-40, WORLD.groundY, 1360, 100);
     drawGrass(ctx, -40, WORLD.groundY, 1360);
@@ -521,7 +541,7 @@ function drawCart(ctx, world, cart) {
   ctx.restore();
 }
 
-function recordTrail(id, x, y) {
+export function recordTrail(id, x, y) {
   let trail = trails.get(id);
   if (!trail) {
     trail = [];

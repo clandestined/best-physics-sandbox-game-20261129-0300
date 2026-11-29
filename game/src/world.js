@@ -4,7 +4,7 @@
 
 import { CHALLENGES, WORLD } from './config.js';
 import { makeRng } from './random.js';
-import { makeEngine, makeStaticBox, makeStaticCircle, spawnDust, stepEngine } from './physics.js';
+import { makeEngine, makeStaticBox, makeStaticCircle, removePart, spawnDust, stepEngine } from './physics.js';
 import {
   makeAnchor, makeBall, makeBeam, makeCart, makeCrate, makePlank, makeRope,
   makeSpring, makeSteelBeam, makeWreckingBall, makeWheel,
@@ -82,7 +82,11 @@ export function buildTerrain(world) {
     engine.statics.push(makeStaticBox(430, 700, 290, 60));
   } else if (id === 'demo') {
     engine.statics.push(makeStaticBox(-40, WORLD.groundY, 1320, 140));
-    engine.statics.push(makeStaticCircle(880, 660, 90));
+    // A flat-topped hill for the castle: the old curved hill (a circle)
+    // left the outer bottom-row crates floating ~49px above the surface,
+    // so the castle fell on its own before any ball hit it. The flat top
+    // sits at the castle's baseY (572) and spans the whole bottom row.
+    engine.statics.push(makeStaticBox(740, 572, 280, 140));
   } else {
     engine.statics.push(makeStaticBox(-40, WORLD.groundY, 1360, 140));
   }
@@ -320,6 +324,7 @@ export function restoreBuild(world) {
   world.partsUsed = snap.partsUsed;
   world.mayhem = 0;
   world.breaks = 0;
+  world.crateHomes = null;
   world.won = false;
   world.winTimer = 0;
   world.driving = false;
@@ -356,14 +361,20 @@ function spinMotorWheel(part) {
   const hub = part.hub;
   if (!hub || !part.rim) return;
   const speed = 2.0;
+  // The motor drives the rim RELATIVE to the hub: the rim's velocity is
+  // the hub's velocity plus the tangential spin. Setting an absolute
+  // tangential velocity instead would drag the hub back as soon as it
+  // starts moving, so a motor wheel could barely roll.
+  const hvx = hub.x - hub.px;
+  const hvy = hub.y - hub.py;
   for (const p of part.rim) {
     const dx = p.x - hub.x;
     const dy = p.y - hub.y;
     const len = Math.hypot(dx, dy) || 1;
     const s = speed / len;
     // Clockwise on screen (rolls right): tangent (-dy, dx).
-    p.px = p.x - (-dy * s);
-    p.py = p.y - (dx * s);
+    p.px = p.x - (hvx + -dy * s);
+    p.py = p.y - (hvy + dx * s);
   }
 }
 
@@ -448,10 +459,65 @@ export function stepWorld(world, dt, onBreak) {
   }
   const breaks = stepEngine(engine, dt, WORLD.gravity, onBreak);
   world.breaks += breaks;
-  world.mayhem += breaks * 25;
+  // Mayhem is breaks plus how far the challenge crates have been knocked
+  // from where they started: a castle the ball merely grazes reads 0, a
+  // castle scattered across the yard reads high. Homes are baselined
+  // lazily on the first step, when every crate is still in place.
+  if (!world.crateHomes) {
+    world.crateHomes = new Map();
+    for (const part of world.parts) {
+      if (part.kind === 'crate' && part.id < 0) world.crateHomes.set(part.id, partCentroid(part));
+    }
+  }
+  let displaced = 0;
+  for (const [id, home] of world.crateHomes) {
+    const part = world.parts.find((p) => p.id === id);
+    if (!part) continue;
+    const c = partCentroid(part);
+    displaced += Math.min(25, Math.hypot(c.x - home.x, c.y - home.y) / 4);
+  }
+  world.mayhem = world.breaks * 25 + Math.round(displaced);
+  // The crane reels a spent wrecking ball back: once a ball has come to
+  // rest against the castle, its rope holds it wedged in the rubble, so it
+  // blocks the next ball's swing. A ball that has sat still for a second
+  // is cleared, and the next drop gets a clean shot at the castle.
+  if (world.challengeId === 'demo') {
+    for (const part of [...world.parts]) {
+      if (part.kind !== 'wreck') continue;
+      const p = part.particles[0];
+      // Stuck means it has barely moved, not that its instant speed is
+      // low: a wedged ball creeps in jerks that spike past any speed
+      // threshold and keep resetting a speed-based timer.
+      if (part.restX === undefined || Math.hypot(p.x - part.restX, p.y - part.restY) > 3) {
+        part.restX = p.x;
+        part.restY = p.y;
+        part.restTimer = 0;
+      } else {
+        part.restTimer = (part.restTimer || 0) + dt;
+      }
+      if (part.restTimer > 2) {
+        removePart(engine, part.id);
+        removePart(engine, part.id + 10);
+        world.parts = world.parts.filter((q) => q !== part && q.id !== part.id + 10);
+      }
+    }
+  }
   checkWin(world, dt);
   if (world.messageTimer > 0) world.messageTimer -= dt;
   return breaks;
+}
+
+/** A part's current centre, from its particles (a part's own x/y are its
+ * spawn position and never move). */
+function partCentroid(part) {
+  let x = 0;
+  let y = 0;
+  for (const p of part.particles) {
+    x += p.x;
+    y += p.y;
+  }
+  const n = Math.max(1, part.particles.length);
+  return { x: x / n, y: y / n };
 }
 
 /** Win conditions per challenge, checked every frame. */

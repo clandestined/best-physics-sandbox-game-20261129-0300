@@ -215,11 +215,23 @@ export function makeCart(engine, x, y) {
   return tagged;
 }
 
-/** A wrecking ball: a heavy steel sphere on a rope from a crane point. */
+/** A wrecking ball: a heavy steel sphere on a rope from a crane point. The
+ * rope's first particle is pinned to the crane (invMass 0): without the
+ * pin the whole rope falls off the crane and the ball never swings into
+ * the castle — it just drops straight down beside it. */
 export function makeWreckingBall(engine, craneX, craneY, dropX) {
-  const rope = makeRope(engine, craneX, craneY, dropX, craneY + 170);
-  const ball = makeBall(engine, dropX, craneY + 190, 26);
-  ball.particles[0].invMass = 1 / 4.5;
+  // A long rope: the ball must swing INTO the castle's midsection, not
+  // just graze its top row. With the old 170px drop the ball's lowest
+  // point sat above the castle top, so three balls barely dented it.
+  const rope = makeRope(engine, craneX, craneY, dropX, craneY + 320);
+  rope.particles[0].invMass = 0;
+  const ball = makeBall(engine, dropX, craneY + 340, 26);
+  // Much heavier than a whole crate (a crate's four corners mass ~6.4),
+  // so the ball plows through instead of bouncing off the first crate
+  // it meets. The long rope lets it swing deep into the castle's
+  // midsection rather than grazing the top row.
+  ball.particles[0].invMass = 1 / 16;
+  ball.particles[0].restitution = 0.45;
   ball.kind = 'wreck';
   const link = makeConstraint(rope.particles[rope.particles.length - 1], ball.particles[0], 'rope', MATERIALS.rope, Infinity);
   link.partId = rope.id;

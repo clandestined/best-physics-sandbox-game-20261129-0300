@@ -218,26 +218,30 @@ html, body {
 #bottombar {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 9px 16px;
+  gap: 10px;
+  padding: 6px 12px;
   background: #2c2a55;
   border-top: 3px solid #e8a35c;
-  flex-wrap: wrap;
+  /* One row, always: a wrapped bar steals ~50px of stage height and
+     shrinks the canvas to 976px wide with black pillars either side. */
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
 
-#challenge-goal { font-size: 14px; font-weight: 600; color: #ffe9b8; max-width: 380px; }
-#stats { display: flex; gap: 14px; font-size: 14px; font-weight: 700; }
-#stats span { background: #3a3670; border-radius: 6px; padding: 4px 10px; }
-#actions { display: flex; gap: 7px; margin-left: auto; flex-wrap: wrap; }
+#challenge-goal { font-size: 12px; font-weight: 600; color: #ffe9b8; max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; }
+#stats { display: flex; gap: 8px; font-size: 12px; font-weight: 700; flex-shrink: 0; }
+#stats span { background: #3a3670; border-radius: 6px; padding: 3px 8px; white-space: nowrap; }
+#actions { display: flex; gap: 5px; margin-left: auto; flex-wrap: nowrap; flex-shrink: 0; }
 #actions button {
   background: #3a3670;
   color: #f2ede0;
   border: 2px solid transparent;
   border-radius: 8px;
-  padding: 7px 11px;
-  font-size: 13px;
+  padding: 5px 8px;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
 }
 #actions button:hover { background: #46417f; }
 #actions button.primary { background: #58c96b; color: #12351a; }

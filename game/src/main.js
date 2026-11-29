@@ -46,10 +46,10 @@ function makeUi() {
     },
     setDriving(driving) {
       const button = document.getElementById('btn-go');
-      if (button) button.textContent = driving ? '● Driving…' : '▶ GO — drive the cart';
+      if (button) button.textContent = driving ? '● Driving…' : '▶ GO';
     },
     setMuted(muted) {
-      document.getElementById('btn-sound').textContent = muted ? '🔇 Sound off' : '🔊 Sound on';
+      document.getElementById('btn-sound').textContent = muted ? '🔇' : '🔊';
     },
     refresh() {
       updateHud();
@@ -60,7 +60,7 @@ function makeUi() {
 function updateHud() {
   const world = state.world;
   const budget = budgetLeft(world);
-  document.getElementById('budget').textContent = budget === Infinity ? '∞ parts' : `${budget} parts left`;
+  document.getElementById('budget').textContent = budget === Infinity ? '∞' : `${budget} left`;
   document.getElementById('parts-used').textContent = `Used: ${world.partsUsed}`;
   document.getElementById('mayhem').textContent = `Mayhem: ${world.mayhem}`;
   const stars = world.bestStars[world.challengeId] || 0;
@@ -82,7 +82,7 @@ function updateHud() {
   const undoButton = document.getElementById('btn-undo');
   undoButton.disabled = !world.parts.some((part) => part.id > 0);
   if (world.challengeId === 'demo') {
-    ballButton.textContent = `💣 Drop wrecking ball (${world.ballsLeft} left)`;
+    ballButton.textContent = `💣 Ball (${world.ballsLeft} left)`;
     ballButton.disabled = world.ballsLeft <= 0;
   }
   const winBanner = document.getElementById('win-banner');
@@ -220,7 +220,7 @@ function boot() {
     state.input.showGrid = staged.view.showGrid;
     state.input.ghost = staged.view.ghost || null;
     state.input.tool = shotName === 'build' ? 'beam' : state.input.tool;
-    drawScene(ctx, state.world, { ghost: state.input.ghost, showGrid: state.input.showGrid });
+    drawScene(ctx, state.world, { ghost: state.input.ghost, showGrid: state.input.showGrid, zoom: staged.view.zoom });
     ui.selectTool(state.input.tool);
     // The staged world's challenge tab is the active one: the HTML default
     // is always Gap Bridge, which was wrong in the tower and yard shots.

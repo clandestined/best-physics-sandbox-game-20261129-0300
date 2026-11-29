@@ -9,6 +9,10 @@ export function makeParticle(x, y, invMass, radius) {
     x, y, px: x, py: y,
     invMass, radius,
     friction: 0.5,
+    // Bounce on impact, 0 by default (crates settle dead). A wrecking
+    // ball needs some, or it wedges into the castle's stepped face and
+    // stops instead of rebounding for another swing.
+    restitution: 0,
     id: 0,
     partId: -1,
   };
@@ -175,8 +179,11 @@ export function breakStrainedConstraints(engine, onBreak) {
 
 /** Keep a particle out of every static box and circle. Pinned particles
  * (invMass 0, such as anchor pins) never move, so they are left alone — an
- * anchor can pin a bridge to a cliff face from inside the rock. */
-export function collideWithStatics(engine, p) {
+ * anchor can pin a bridge to a cliff face from inside the rock.
+ * `friction` applies the ground-friction drag on the velocity: it must run
+ * once per substep, not once per interleaved collision pass, or the drag
+ * multiplies and brakes anything rolling on the ground. */
+export function collideWithStatics(engine, p, friction = true) {
   if (p.invMass === 0) return;
   for (const s of engine.statics) {
     if (s.kind === 'box') {
@@ -204,7 +211,7 @@ export function collideWithStatics(engine, p) {
         else p.x = s.x + s.w + p.radius;
       }
       // Ground friction: drag the previous position toward the contact.
-      p.px += (p.x - p.px) * (1 - s.friction) * 0.35;
+      if (friction) p.px += (p.x - p.px) * (1 - s.friction) * 0.35;
     } else {
       const dx = p.x - s.x;
       const dy = p.y - s.y;
@@ -219,7 +226,7 @@ export function collideWithStatics(engine, p) {
 }
 
 /** Push overlapping particles apart, heavier one moving less. */
-export function collideParticles(engine) {
+export function collideParticles(engine, friction = true) {
   const list = engine.particles;
   for (let i = 0; i < list.length; i += 1) {
     const a = list[i];
@@ -240,12 +247,50 @@ export function collideParticles(engine) {
       a.y -= dy * push * wa;
       b.x += dx * push * wb;
       b.y += dy * push * wb;
+      if (friction) {
+        // Kill the relative normal velocity, but only while the pair is
+        // approaching: a separating pair must be free to part, or a ball
+        // wedged against a wall freezes instead of swinging back.
+        const nx = dx / dist;
+        const ny = dy / dist;
+        const vnRel = ((b.x - b.px) - (a.x - a.px)) * nx + ((b.y - b.py) - (a.y - a.py)) * ny;
+        if (vnRel < 0) {
+          // Restitution: the pair rebounds with e times the approach
+          // speed instead of stopping dead (e = 0 for crates, so they
+          // still settle; the wrecking ball bounces).
+          const e = Math.max(a.restitution || 0, b.restitution || 0);
+          const k = 1 + e;
+          a.px -= nx * vnRel * k * wa;
+          a.py -= ny * vnRel * k * wa;
+          b.px += nx * vnRel * k * wb;
+          b.py += ny * vnRel * k * wb;
+        }
+        // Contact friction: a touch of the sliding velocity dies on contact,
+        // so stacked crates settle instead of skidding apart sideways.
+        a.px += (a.x - a.px) * 0.12;
+        a.py += (a.y - a.py) * 0.12;
+        b.px += (b.x - b.px) * 0.12;
+        b.py += (b.y - b.py) * 0.12;
+      }
     }
   }
 }
 
-/** Keep round things from falling through beams: collide particles with beam segments. */
-export function collideWithSegments(engine) {
+/** Keep round things from falling through beams: collide particles with beam segments.
+ * Two-sided: the particle and the segment's endpoints share the push by
+ * inverse mass (the closest point on the segment counts as a virtual
+ * particle), so a crate resting on another crate pushes both apart instead
+ * of ramming the lower crate's corners down into itself. The normal
+ * velocity dies on contact (both sides): a resting crate must rest, not
+ * keep accelerating down through the crate below it while the solver turns
+ * the compression into a sideways shear that walks the whole stack apart.
+ * A particle is pushed out along the side it came from (its previous
+ * position): once a crate corner crosses a beam's centreline, pushing along
+ * the current offset would drag it THROUGH the beam instead of out of it.
+ * A particle sitting on the centreline in both steps is a joint of a
+ * structure (two beams sharing a node), not something resting on it — that
+ * one is left alone. */
+export function collideWithSegments(engine, friction = true, drag = true) {
   for (const p of engine.particles) {
     if (p.invMass === 0) continue;
     for (const c of engine.constraints) {
@@ -258,18 +303,78 @@ export function collideWithSegments(engine) {
       t = Math.max(0, Math.min(1, t));
       const closestX = c.a.x + t * dx;
       const closestY = c.a.y + t * dy;
-      const ox = p.x - closestX;
-      const oy = p.y - closestY;
+      let ox = p.x - closestX;
+      let oy = p.y - closestY;
       const dist = Math.hypot(ox, oy);
       const minDist = p.radius + c.radius;
-      // A particle sitting on the segment's centreline is a joint of a
-      // structure (two beams sharing a node), not something resting on it.
-      if (dist >= minDist || dist < 1.5) continue;
-      const push = (minDist - dist) / dist;
-      p.x += ox * push;
-      p.y += oy * push;
-      // Rolling friction on the beam: drag the previous position a little.
-      p.px += (p.x - p.px) * 0.12;
+      if (dist >= minDist) continue;
+      // Side the particle was on last step, relative to the same point.
+      const pox = p.px - closestX;
+      const poy = p.py - closestY;
+      const prevDist = Math.hypot(pox, poy);
+      if (dist < 1.5 && prevDist < 1.5) continue;
+      let nx;
+      let ny;
+      if (dist < 1.5 || ox * pox + oy * poy < 0) {
+        // Crossed (or sitting on) the centreline: push back to the side
+        // it came from, so a corner resting on a crate edge stays above
+        // the edge instead of tunnelling under it.
+        if (prevDist > 0.5) {
+          nx = pox / prevDist;
+          ny = poy / prevDist;
+        } else {
+          nx = 0;
+          ny = -1;
+        }
+      } else {
+        nx = ox / dist;
+        ny = oy / dist;
+      }
+      const push = minDist - dist;
+      // Split the push by inverse mass: the closest point on the segment
+      // is a virtual particle with the endpoints' interpolated invMass.
+      const segInv = (1 - t) * c.a.invMass + t * c.b.invMass;
+      const totalInv = p.invMass + segInv;
+      if (totalInv === 0) continue;
+      const pMove = push * (segInv / totalInv);
+      const sMove = push * (p.invMass / totalInv);
+      p.x += nx * pMove;
+      p.y += ny * pMove;
+      c.a.x -= nx * sMove * (1 - t);
+      c.a.y -= ny * sMove * (1 - t);
+      c.b.x -= nx * sMove * t;
+      c.b.y -= ny * sMove * t;
+      if (friction) {
+        // Kill the relative normal velocity, shared by inverse mass (an
+        // inelastic hit): the heavy wrecking ball keeps most of its speed
+        // through a light beam, while a resting crate corner still loses
+        // its fall speed. Zeroing the particle outright would stop the
+        // ball dead on the first beam it touches.
+        const vnP = (p.x - p.px) * nx + (p.y - p.py) * ny;
+        const vnA = (c.a.x - c.a.px) * nx + (c.a.y - c.a.py) * ny;
+        const vnB = (c.b.x - c.b.px) * nx + (c.b.y - c.b.py) * ny;
+        const vnSeg = vnA * (1 - t) + vnB * t;
+        const vnRel = vnP - vnSeg;
+        // Only while approaching: a separating contact must be free to
+        // part, or a ball wedged against a wall freezes instead of
+        // swinging back on its rope.
+        if (vnRel < 0) {
+          const wP = p.invMass / totalInv;
+          const wS = segInv / totalInv;
+          const k = 1 + (p.restitution || 0);
+          p.px += nx * vnRel * k * wP;
+          p.py += ny * vnRel * k * wP;
+          c.a.px -= nx * vnRel * k * wS * (1 - t);
+          c.a.py -= ny * vnRel * k * wS * (1 - t);
+          c.b.px -= nx * vnRel * k * wS * t;
+          c.b.py -= ny * vnRel * k * wS * t;
+        }
+        // Rolling friction on the beam. A bouncing particle (the wrecking
+        // ball) is exempt: the drag would damp its rebound to zero within
+        // a frame and wedge it into the castle. Crates get it on every
+        // pass, which is what keeps a stack from skidding apart.
+        if (drag && !(p.restitution > 0)) p.px += (p.x - p.px) * 0.06;
+      }
     }
   }
 }
@@ -285,7 +390,24 @@ export function stepEngine(engine, dt, gravity, onBreak) {
   let breaks = 0;
   for (let s = 0; s < steps; s += 1) {
     integrateParticles(engine, g, windAccel);
-    for (let i = 0; i < 20; i += 1) solveConstraints(engine);
+    // Collisions run inside the constraint loop, not only after it: 20
+    // solver iterations can drag a resting corner back through the edge
+    // it sits on before any collision sees it, so contacts are re-enforced
+    // every few iterations and once more at the end of the substep.
+    for (let i = 0; i < 20; i += 1) {
+      solveConstraints(engine);
+      if (i % 5 === 4) {
+        // Position-only passes for particles (their friction and velocity
+        // kill run once per substep, in the final pass below, or they
+        // multiply and brake anything rolling). Segments run fully: their
+        // velocity kill is what keeps a crate stack from gaining fall
+        // speed. Statics stay out of the loop entirely — the ground is
+        // immovable, and pushing a particle out of it five times a substep
+        // adds upward velocity that makes wheels chatter and lose grip.
+        collideWithSegments(engine, true, true);
+        collideParticles(engine, false);
+      }
+    }
     for (const p of engine.particles) collideWithStatics(engine, p);
     collideWithSegments(engine);
     collideParticles(engine);

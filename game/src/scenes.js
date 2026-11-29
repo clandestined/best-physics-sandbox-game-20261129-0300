@@ -9,6 +9,7 @@
 // ?shot=build    the bridge half-built, ghost beam and grid showing
 
 import { CHALLENGES, WORLD } from './config.js';
+import { recordTrail } from './render.js';
 import { dropWreckingBall, makeWorld, quake, stepWorld } from './world.js';
 import { makeAnchor, makeBeam, makeCart, makeCrate } from './parts.js';
 
@@ -111,7 +112,7 @@ export function stageShot(name, seed = 1) {
     // the tower is still tall and crates are mid-air.
     quake(world);
     runWorld(world, 0.2);
-    world.partsUsed = world.parts.length;
+    world.partsUsed = world.parts.filter((p) => p.id > 0).length;
     return { world, view: { ghost: null, showGrid: false } };
   }
   if (name === 'flight') {
@@ -136,11 +137,16 @@ export function stageShot(name, seed = 1) {
     for (let i = 0; i < 480; i += 1) {
       stepWorld(world, STEP, null);
       const hub = world.cart.hub;
+      // Seed the motion trail: drawScene runs once in shot mode, so the
+      // trail recorded during rendering would be a single point.
+      recordTrail(world.cart.id, hub.x, hub.y);
       if (hub.y < minY) minY = hub.y;
       if (minY < WORLD.groundY - 150 && hub.y > minY + 10) break;
     }
-    world.partsUsed = world.parts.length;
-    return { world, view: { ghost: null, showGrid: false } };
+    world.partsUsed = world.parts.filter((p) => p.id > 0).length;
+    // Zoom to the ramp and the flight arc: the full frame is mostly empty
+    // ground and sky, and the cart is a speck at 1x.
+    return { world, view: { ghost: null, showGrid: false, zoom: { x: 280, y: 270, w: 800, h: 450 } } };
   }
   if (name === 'build') {
     const world = makeWorld('bridge', seed);
@@ -174,10 +180,13 @@ export function stageShot(name, seed = 1) {
     ];
     for (const beam of beams) beam.id = -970 - beams.indexOf(beam);
     world.parts.push(...beams);
-    world.partsUsed = world.parts.length;
+    world.partsUsed = world.parts.filter((p) => p.id > 0).length;
+    // Zoom to the deck and the chasm: at 1x the half-built bridge is a
+    // thin line across a wide empty frame.
     const view = {
       showGrid: true,
       ghost: { x1: 610, y1: 620, x2: 722, y2: 626, width: 7, valid: true },
+      zoom: { x: 380, y: 428, w: 520, h: 292 },
     };
     return { world, view };
   }
@@ -187,7 +196,7 @@ export function stageShot(name, seed = 1) {
   const world = makeWorld('demo', seed);
   world.message = 'Drop a wrecking ball from the crane. Three balls, one castle.';
   world.messageTimer = 6;
-  dropWreckingBall(world, 700);
+  const wreckBall = dropWreckingBall(world, 700);
   // Step until the castle first gives way (its top drops), then a touch
   // more so the ball is inside the castle and debris is in the air. The
   // ball topples crates rather than snapping beams, so mayhem stays 0.
@@ -195,12 +204,16 @@ export function stageShot(name, seed = 1) {
   let framesSinceHit = -1;
   for (let i = 0; i < 600; i += 1) {
     stepWorld(world, STEP, null);
+    const bp = wreckBall.particles[0];
+    recordTrail(wreckBall.id, bp.x, bp.y);
     if (framesSinceHit < 0 && world.castleTop > startTop + 60) framesSinceHit = 0;
     else if (framesSinceHit >= 0) {
       framesSinceHit += 1;
       if (framesSinceHit >= 9) break;
     }
   }
-  world.partsUsed = world.parts.length;
-  return { world, view: { ghost: null, showGrid: false } };
+  world.partsUsed = world.parts.filter((p) => p.id > 0).length;
+  // Zoom to the ball and the castle: the full frame is >55% empty sky on
+  // the left, and the ball is a speck at 1x.
+  return { world, view: { ghost: null, showGrid: false, zoom: { x: 600, y: 300, w: 600, h: 337 } } };
 }
