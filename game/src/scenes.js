@@ -10,10 +10,31 @@
 
 import { CHALLENGES, WORLD } from './config.js';
 import { recordTrail } from './render.js';
-import { dropWreckingBall, makeWorld, quake, stepWorld } from './world.js';
+import { dropWreckingBall, makeWorld, quake, snapshotBuild, stepWorld } from './world.js';
 import { makeAnchor, makeBeam, makeCart, makeCrate } from './parts.js';
+import { spawnDust } from './physics.js';
 
 const STEP = 1 / 60;
+
+/** The budget cost of a staged part, the way the game counts it in play:
+ * anchors are free, everything else costs 1. The HUD's "Used" is a cost,
+ * not a part count, so the staged scenes must count the same way. */
+function stagedPartsUsed(world) {
+  let used = 0;
+  for (const part of world.parts) {
+    if (part.id <= 0) continue;
+    if (part.kind !== 'anchor') used += 1;
+  }
+  return used;
+}
+
+/** Sync the HUD with a staged build: count the cost, then snapshot it so
+ * Repair is enabled, exactly as if the player had built it and pressed GO.
+ * Undo is enabled by the parts themselves (any id > 0 part). */
+function syncStagedBuild(world) {
+  world.partsUsed = stagedPartsUsed(world);
+  snapshotBuild(world);
+}
 
 /** Step the world `seconds` forward through its real update loop. */
 function runWorld(world, seconds, onBreak) {
@@ -43,16 +64,37 @@ export function buildShotTower(world) {
   const crates = [];
   for (let row = 0; row < rows.length; row += 1) {
     for (let col = 0; col < rows[row].length; col += 1) {
+      // Player-normal ids (the makers hand them out): the HUD counts Used
+      // from id > 0 parts, and Undo needs one. Negative ids here made the
+      // shot read "Used: 0" under a 23-part tower.
       const crate = makeCrate(engine, rows[row][col], baseY - 22 - row * 54, 44);
-      crate.id = -900 - row * 10 - col;
       crates.push(crate);
     }
   }
   const beam = makeBeam(engine, 546, baseY - 490, 654, baseY - 490, 'wood');
-  beam.id = -950;
   crates.push(beam);
   world.parts.push(...crates);
   return crates;
+}
+
+/** Baseline the tower crates' homes for Mayhem: the engine only baselines
+ * challenge (negative-id) crates, so with player ids the displacement
+ * would read 0 and the collapse shot would lose its Mayhem. Homes are
+ * seeded before the quake, so the first step keeps them. */
+function seedCrateHomes(world, parts) {
+  const homes = new Map();
+  for (const part of parts) {
+    if (part.kind !== 'crate') continue;
+    let x = 0;
+    let y = 0;
+    for (const p of part.particles) {
+      x += p.x;
+      y += p.y;
+    }
+    const n = Math.max(1, part.particles.length);
+    homes.set(part.id, { x: x / n, y: y / n });
+  }
+  world.crateHomes = homes;
 }
 
 /** A launch ramp for the flight scene: a curved truss the cart can climb.
@@ -73,9 +115,7 @@ export function buildShotRamp(world) {
   };
   const baseY = WORLD.groundY;
   const basePin = makeAnchor(engine, 200, baseY + 12);
-  basePin.id = -963;
   const footPin = makeAnchor(engine, 600, baseY);
-  footPin.id = -964;
   world.parts.push(basePin, footPin);
   joints.set(`200,${baseY + 12}`, basePin.particles[0]);
   joints.set(`600,${baseY}`, footPin.particles[0]);
@@ -88,12 +128,6 @@ export function buildShotRamp(world) {
   const leg = beam(600, baseY - 160, 600, baseY);
   const braceA = beam(320, baseY + 2, 600, baseY);
   const braceB = beam(440, baseY - 50, 600, baseY);
-  rampA.id = -960;
-  rampB.id = -961;
-  rampC.id = -962;
-  leg.id = -965;
-  braceA.id = -966;
-  braceB.id = -967;
   world.parts.push(rampA, rampB, rampC, leg, braceA, braceB);
   return rampA;
 }
@@ -105,14 +139,18 @@ export function buildShotRamp(world) {
 export function stageShot(name, seed = 1) {
   if (name === 'collapse') {
     const world = makeWorld('tower', seed);
-    buildShotTower(world);
+    const tower = buildShotTower(world);
+    // Homes must be baselined before the quake: with player ids the
+    // engine's lazy baseline (negative-id crates only) would skip the
+    // tower and its Mayhem would read 0.
+    seedCrateHomes(world, tower);
     // No settle: stacked crates sink through each other in this engine
     // (a 6-row stack loses ~130px in 0.5s), so any settle flattens the
     // tower before the quake. Quake at once and catch it 0.2s in, while
     // the tower is still tall and crates are mid-air.
     quake(world);
     runWorld(world, 0.2);
-    world.partsUsed = world.parts.filter((p) => p.id > 0).length;
+    syncStagedBuild(world);
     return { world, view: { ghost: null, showGrid: false } };
   }
   if (name === 'flight') {
@@ -127,12 +165,11 @@ export function stageShot(name, seed = 1) {
     // A long run-up so the cart is at full speed when it hits the ramp.
     world.cart = makeCart(world.engine, 60, 560);
     world.driving = true;
-    // Drive until the cart is past its highest point, so the frame catches
-    // it truly airborne with the motion trail behind it. The cart leaves
-    // the ramp around x=600 and peaks near x=617, well clear of the ramp,
-    // so track the peak from the start: gating on x>520 missed the real
-    // peak and caught the cart already descending past the ramp exit.
-    // Stop just 10px past the peak, while the cart is at its highest.
+    // Drive until the cart reaches the ramp lip while still nose-up, a
+    // fraction before the peak: past the lip it pitches nose-down fast
+    // (level at x~580, +32 deg by the old peak+10 capture), so the old
+    // frame caught it diving instead of launching. Probe: angle -14.6 deg
+    // at x=550, -3.5 deg at x=580, +4.8 deg at x=600.
     let minY = Infinity;
     for (let i = 0; i < 480; i += 1) {
       stepWorld(world, STEP, null);
@@ -141,9 +178,14 @@ export function stageShot(name, seed = 1) {
       // trail recorded during rendering would be a single point.
       recordTrail(world.cart.id, hub.x, hub.y);
       if (hub.y < minY) minY = hub.y;
-      if (minY < WORLD.groundY - 150 && hub.y > minY + 10) break;
+      if (hub.x >= 555 && hub.y < WORLD.groundY - 150) break;
     }
-    world.partsUsed = world.parts.filter((p) => p.id > 0).length;
+    // Tire dust at the rear wheel's contact point, kicked up as the cart
+    // leaves the lip. Spawned at the tyre's bottom-rear edge, not the
+    // hub: dust at the hub sits behind the wheel and never shows.
+    const rearWheel = world.cart.wheels[0];
+    if (rearWheel && rearWheel.hub) spawnDust(world.engine, rearWheel.hub.x - 14, rearWheel.hub.y + 20, 14, 3, '#cbb693');
+    syncStagedBuild(world);
     // Zoom to the ramp and the flight arc: the full frame is mostly empty
     // ground and sky, and the cart is a speck at 1x.
     return { world, view: { ghost: null, showGrid: false, zoom: { x: 280, y: 270, w: 800, h: 450 } } };
@@ -165,9 +207,7 @@ export function stageShot(name, seed = 1) {
     // drapes into the chasm within 0.4s. The shot is captured the moment
     // the beams are placed, as the player sees them.
     const anchorL = makeAnchor(engine, 428, 626);
-    anchorL.id = -971;
     const anchorR = makeAnchor(engine, 722, 626);
-    anchorR.id = -972;
     world.parts.push(anchorL, anchorR);
     joints.set('428,626', anchorL.particles[0]);
     joints.set('722,626', anchorR.particles[0]);
@@ -178,15 +218,19 @@ export function stageShot(name, seed = 1) {
       beam(520, 620, 500, 672),
       beam(500, 672, 600, 672),
     ];
-    for (const beam of beams) beam.id = -970 - beams.indexOf(beam);
     world.parts.push(...beams);
-    world.partsUsed = world.parts.filter((p) => p.id > 0).length;
-    // Zoom to the deck and the chasm: at 1x the half-built bridge is a
-    // thin line across a wide empty frame.
+    syncStagedBuild(world);
+    // Zoom out to the cart and the flag: at 1x the half-built bridge is a
+    // thin line across a wide empty frame, and the old 520px rect cut the
+    // cart (x 300) and the FINISH flag (x 1080) out of frame, so the
+    // objective only read in the goal text. The rect spans 230..1140:
+    // the cart's left wheel (left edge x 254) sits inside with margin,
+    // the flag (x 1080..1124) stays in frame, and the deck still fills
+    // a third of the width.
     const view = {
       showGrid: true,
       ghost: { x1: 610, y1: 620, x2: 722, y2: 626, width: 7, valid: true },
-      zoom: { x: 380, y: 428, w: 520, h: 292 },
+      zoom: { x: 230, y: 400, w: 910, h: 320 },
     };
     return { world, view };
   }
@@ -206,10 +250,19 @@ export function stageShot(name, seed = 1) {
     stepWorld(world, STEP, null);
     const bp = wreckBall.particles[0];
     recordTrail(wreckBall.id, bp.x, bp.y);
-    if (framesSinceHit < 0 && world.castleTop > startTop + 60) framesSinceHit = 0;
-    else if (framesSinceHit >= 0) {
+    // The top-drop trigger fires only ~7/10 runs (wind chaos: the top row
+    // sometimes stays up while the midsection is already scattered, drop
+    // 57-60px). Mayhem is the honest backup: it is already 200+ when the
+    // castle first comes apart, so the capture fires in every run.
+    if (framesSinceHit < 0 && (world.castleTop > startTop + 60 || world.mayhem > 200)) {
+      framesSinceHit = 0;
+      // Impact dust at the ball-crate contact point, so the hit reads as
+      // a hit instead of a gentle touch: the burst is 12 frames old at
+      // capture (life ~0.76), still clearly visible.
+      spawnDust(world.engine, bp.x, bp.y, 24, 3, '#d8c49a');
+    } else if (framesSinceHit >= 0) {
       framesSinceHit += 1;
-      if (framesSinceHit >= 9) break;
+      if (framesSinceHit >= 12) break;
     }
   }
   world.partsUsed = world.parts.filter((p) => p.id > 0).length;

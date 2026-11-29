@@ -86,13 +86,13 @@ export const CHALLENGES = {
   yard: {
     id: 'yard',
     name: 'Free Yard',
-    goal: 'Build anything. Quake it, drop boulders on it, see what survives.',
+    goal: 'Free sandbox — build & break',
     budget: Infinity,
   },
   bridge: {
     id: 'bridge',
     name: 'Gap Bridge',
-    goal: 'Span the chasm and drive the cart to the flag. 14 parts, no more.',
+    goal: 'Span the gap & reach FINISH',
     budget: 14,
     chasm: { left: 430, right: 720, top: 620, bottom: 720 },
     cartStart: { x: 300, y: 560 },
@@ -101,7 +101,7 @@ export const CHALLENGES = {
   tower: {
     id: 'tower',
     name: 'Sky Tower',
-    goal: 'Build a tower that reaches the star line and holds for 3 seconds. Mind the wind.',
+    goal: 'Reach the star line & hold 3s',
     budget: 18,
     starLineY: 170,
     holdSeconds: 3,
@@ -109,7 +109,7 @@ export const CHALLENGES = {
   demo: {
     id: 'demo',
     name: 'Demolition',
-    goal: 'Three wrecking balls. Bring the castle below half its height.',
+    goal: '3 balls — flatten the castle!',
     budget: 0,
     balls: 3,
     castle: { x: 880, y: 620 },

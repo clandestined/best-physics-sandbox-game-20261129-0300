@@ -7,11 +7,15 @@ import { MATERIALS, WORLD } from './config.js';
 const trails = new Map();
 
 /** Stress colour: calm green through amber to breaking red. Strain shows
- * early (amber from 35% of breaking strain) so load reads before failure. */
+ * early (amber from 25% of breaking strain, fully amber by 45%) so load
+ * reads before failure: the wrecking-ball rope runs at 26-32% under a
+ * 16-mass ball, and at the old 35% onset that genuinely strained part
+ * read as calm. Beams in this engine almost never stretch (pin joints
+ * rotate instead), so the rope is the part that proves the stress system. */
 export function stressColor(strain, breakStrain, base) {
   const ratio = Math.min(1, Math.abs(strain) / Math.max(0.01, breakStrain));
-  if (ratio < 0.35) return base;
-  if (ratio < 0.65) return mixColor(base, '#e8a13a', (ratio - 0.35) / 0.3);
+  if (ratio < 0.25) return base;
+  if (ratio < 0.65) return mixColor(base, '#e8a13a', Math.min(1, (ratio - 0.25) / 0.2));
   return mixColor('#e8a13a', '#d63c2a', (ratio - 0.65) / 0.35);
 }
 
@@ -353,10 +357,22 @@ function drawBeam(ctx, part) {
 
 function drawRope(ctx, part) {
   const material = MATERIALS.rope;
+  // Each link is coloured by its own strain, like a beam: the rope is a
+  // load-bearing part (it holds a 16-mass ball at 26-32% of breaking
+  // strain), so its load reads instead of hiding behind a flat colour.
   ctx.save();
-  ctx.strokeStyle = material.color;
-  ctx.lineWidth = 3;
   ctx.lineCap = 'round';
+  for (const c of part.constraints) {
+    if (c.broken) continue;
+    ctx.strokeStyle = stressColor(c.strain, c.breakStrain, material.color);
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(c.a.x, c.a.y);
+    ctx.lineTo(c.b.x, c.b.y);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = material.dark;
+  ctx.lineWidth = 1;
   ctx.beginPath();
   let started = false;
   for (const c of part.constraints) {
@@ -367,9 +383,6 @@ function drawRope(ctx, part) {
     }
     ctx.lineTo(c.b.x, c.b.y);
   }
-  ctx.stroke();
-  ctx.strokeStyle = material.dark;
-  ctx.lineWidth = 1;
   ctx.stroke();
   ctx.restore();
 }
