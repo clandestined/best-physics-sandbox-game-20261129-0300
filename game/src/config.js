@@ -38,9 +38,9 @@ export const MATERIALS = {
   },
   rope: {
     label: 'Rope',
-    color: '#c9a86a',
+    color: '#cbb994',
     dark: '#8f7442',
-    light: '#e8cf96',
+    light: '#e8ddc0',
     density: 0.25,
     stiffness: 0.9,
     breakStrain: 0.28,

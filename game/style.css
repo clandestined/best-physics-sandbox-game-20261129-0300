@@ -247,6 +247,9 @@ html, body {
 #actions button.primary { background: #58c96b; color: #12351a; }
 #actions button.primary:hover { background: #7ddb8d; }
 #actions button:disabled { opacity: 0.45; cursor: default; }
+/* The speaker glyph renders dimmer than the other action icons: give it
+   the same bright tone as the other buttons' text. */
+#btn-sound { color: #e8e4d8; }
 
 /* ---- help overlay ---- */
 #help-overlay {

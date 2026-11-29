@@ -56,11 +56,13 @@ export function makeEngine() {
     constraints: [],
     statics: [],
     dust: [],
+    rings: [],
     shake: 0,
     slowmo: 0,
     nextParticleId: 1,
     nextConstraintId: 1,
     wind: 0,
+    impactCooldown: 0,
   };
 }
 
@@ -105,6 +107,45 @@ export function spawnDust(engine, x, y, count, spread, color) {
     });
   }
   if (engine.dust.length > 400) engine.dust.splice(0, engine.dust.length - 400);
+}
+
+/** A few spinning wood chips at (x, y): thin rectangles that tumble as
+ * they fly, for when a beam snaps or a crate smashes. */
+export function spawnChips(engine, x, y, count, color) {
+  for (let i = 0; i < count; i += 1) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 1 + Math.random() * 3;
+    engine.dust.push({
+      x, y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 1,
+      life: 1,
+      size: 3 + Math.random() * 3,
+      color: color || '#a4713a',
+      chip: true,
+      angle: Math.random() * Math.PI,
+      spin: (Math.random() - 0.5) * 0.4,
+    });
+  }
+  if (engine.dust.length > 400) engine.dust.splice(0, engine.dust.length - 400);
+}
+
+/** A shockwave ring at (x, y): a thin circle that expands and fades,
+ * for the moment of a hard impact. */
+export function spawnRing(engine, x, y) {
+  engine.rings.push({ x, y, r: 6, life: 1 });
+  if (engine.rings.length > 12) engine.rings.shift();
+}
+
+/** The full impact burst for a high-speed collision: dust, wood chips,
+ * a shockwave ring on hard hits, and a micro-shake. One named call, so
+ * the feel code reads as one job in the source outline. The solver
+ * itself is untouched: this only spawns particles and shake on top of it. */
+export function spawnImpactBurst(engine, x, y, hard) {
+  spawnDust(engine, x, y, hard ? 10 : 6, 2.5, '#d8c49a');
+  spawnChips(engine, x, y, hard ? 4 : 2, '#a4713a');
+  if (hard) spawnRing(engine, x, y);
+  engine.shake = Math.min(10, engine.shake + (hard ? 4 : 2));
 }
 
 /** Move every particle one verlet step. `g` is gravity in px per substep squared
@@ -170,6 +211,7 @@ export function breakStrainedConstraints(engine, onBreak) {
       const mx = (c.a.x + c.b.x) / 2;
       const my = (c.a.y + c.b.y) / 2;
       spawnDust(engine, mx, my, 10, 2.2, '#d8c49a');
+      spawnChips(engine, mx, my, 4, '#a4713a');
       engine.shake = Math.min(14, engine.shake + 5);
       if (onBreak) onBreak(c, mx, my);
     }
@@ -264,6 +306,18 @@ export function collideParticles(engine, friction = true) {
           a.py -= ny * vnRel * k * wa;
           b.px += nx * vnRel * k * wb;
           b.py += ny * vnRel * k * wb;
+        }
+        // Hard-impact feedback: a fast approach throws up dust and chips
+        // plus a micro-shake, so a smash reads as a smash in real play,
+        // not only in the staged shots. Gated by a short cooldown (10
+        // frames) so a resting stack does not flood the scene, and only
+        // in this full-friction pass (once per substep), never in the
+        // position-only interleave passes.
+        if (vnRel < -3 && engine.impactCooldown <= 0) {
+          const mx = (a.x + b.x) / 2;
+          const my = (a.y + b.y) / 2;
+          spawnImpactBurst(engine, mx, my, vnRel < -5);
+          engine.impactCooldown = 10;
         }
         // Contact friction: a touch of the sliding velocity dies on contact,
         // so stacked crates settle instead of skidding apart sideways.
@@ -413,14 +467,22 @@ export function stepEngine(engine, dt, gravity, onBreak) {
     collideParticles(engine);
   }
   breaks = breakStrainedConstraints(engine, onBreak);
-  // Dust drifts up and fades.
+  // Dust drifts up and fades; chips tumble as they fly.
   for (const d of engine.dust) {
     d.x += d.vx;
     d.y += d.vy;
     d.vy -= 0.01;
     d.life -= 0.02;
+    if (d.chip) d.angle = (d.angle || 0) + (d.spin || 0);
   }
   engine.dust = engine.dust.filter((d) => d.life > 0);
+  // Shockwave rings expand and fade.
+  for (const r of engine.rings) {
+    r.r += 2.2;
+    r.life -= 0.04;
+  }
+  engine.rings = engine.rings.filter((r) => r.life > 0);
+  if (engine.impactCooldown > 0) engine.impactCooldown -= 1;
   engine.shake *= 0.88;
   if (engine.shake < 0.2) engine.shake = 0;
   return breaks;

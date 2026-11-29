@@ -151,7 +151,9 @@ export function bindInput(canvas, state, ui) {
       if (part) {
         removePart(world.engine, part.id);
         world.parts = world.parts.filter((p) => p !== part);
-        world.partsUsed = Math.max(0, world.partsUsed - 1);
+        // Anchor pins are free (cost 0), so erasing one must not refund a
+        // part from the budget: only a costed part reduces Used.
+        if (part.kind !== 'anchor') world.partsUsed = Math.max(0, world.partsUsed - 1);
         world.buildDirty = true;
         playSnap();
       }

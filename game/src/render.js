@@ -15,8 +15,8 @@ const trails = new Map();
 export function stressColor(strain, breakStrain, base) {
   const ratio = Math.min(1, Math.abs(strain) / Math.max(0.01, breakStrain));
   if (ratio < 0.25) return base;
-  if (ratio < 0.65) return mixColor(base, '#e8a13a', Math.min(1, (ratio - 0.25) / 0.2));
-  return mixColor('#e8a13a', '#d63c2a', (ratio - 0.65) / 0.35);
+  if (ratio < 0.65) return mixColor(base, '#f5a623', Math.min(1, (ratio - 0.25) / 0.2));
+  return mixColor('#f5a623', '#d63c2a', (ratio - 0.65) / 0.35);
 }
 
 function mixColor(a, b, t) {
@@ -55,6 +55,7 @@ export function drawScene(ctx, world, view) {
   drawHills(ctx, world, width, height);
   drawTerrain(ctx, world);
   drawChallengeMarks(ctx, world);
+  drawContactShadows(ctx, world);
   drawParts(ctx, world);
   drawDust(ctx, world);
   if (view.showGrid) drawGrid(ctx, world);
@@ -128,6 +129,36 @@ function drawHills(ctx, world, width, height) {
   ctx.lineTo(width, height);
   ctx.lineTo(0, height);
   ctx.fill();
+  // Distant Tumbleyard silhouettes on the far horizon: a thin crane and a
+  // couple of spindly trees, in the far-hill colour so they read as far
+  // away, not as foreground props. Their bases sit on the far hill line.
+  const hillTopAt = (x) => 520 + Math.sin(x * palette.hillFar[1] + 1.2) * palette.hillFar[0];
+  ctx.strokeStyle = palette.far;
+  ctx.fillStyle = palette.far;
+  const craneY = hillTopAt(620);
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(620, craneY);
+  ctx.lineTo(620, craneY - 64);
+  ctx.moveTo(620, craneY - 64);
+  ctx.lineTo(688, craneY - 58);
+  ctx.moveTo(620, craneY - 64);
+  ctx.lineTo(588, craneY - 60);
+  ctx.stroke();
+  for (const tx of [180, 1030]) {
+    const ty = hillTopAt(tx);
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(tx, ty);
+    ctx.lineTo(tx, ty - 34);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(tx - 9, ty - 30);
+    ctx.lineTo(tx, ty - 46);
+    ctx.lineTo(tx + 9, ty - 30);
+    ctx.closePath();
+    ctx.fill();
+  }
   // Near hills.
   ctx.fillStyle = palette.near;
   ctx.beginPath();
@@ -142,18 +173,24 @@ function drawHills(ctx, world, width, height) {
 
 function drawTerrain(ctx, world) {
   const id = world.challengeId;
-  ctx.fillStyle = '#5d4630';
+  // Flat ground, darker toward the bottom: the ground reads as deep soil
+  // instead of a flat brown strip.
+  const groundGrad = ctx.createLinearGradient(0, WORLD.groundY, 0, WORLD.groundY + 100);
+  groundGrad.addColorStop(0, '#5d4630');
+  groundGrad.addColorStop(1, '#453220');
   if (id === 'bridge') {
     // Left cliff and right cliff, chasm between.
     drawCliff(ctx, -40, 470, WORLD.groundY);
     drawCliff(ctx, 720, 600, WORLD.groundY);
-    // Chasm floor far below.
+    // Chasm floor far below. Cliffs and floor run to y=820, not 720: a
+    // zoom rect that reaches past the world's bottom edge would otherwise
+    // show sky colour under the terrain.
     ctx.fillStyle = '#241a12';
-    ctx.fillRect(430, 700, 290, 20);
+    ctx.fillRect(430, 700, 290, 120);
     ctx.fillStyle = '#3a2a1c';
     ctx.fillRect(430, 700, 290, 4);
   } else if (id === 'demo') {
-    ctx.fillStyle = '#5d4630';
+    ctx.fillStyle = groundGrad;
     ctx.fillRect(-40, WORLD.groundY, 1360, 100);
     drawGrass(ctx, -40, WORLD.groundY, 1360);
     // The castle hill: a flat-topped mound whose top matches the physics
@@ -168,14 +205,62 @@ function drawTerrain(ctx, world) {
     ctx.fill();
     drawGrass(ctx, 775, 572, 210);
   } else {
+    ctx.fillStyle = groundGrad;
     ctx.fillRect(-40, WORLD.groundY, 1360, 100);
     drawGrass(ctx, -40, WORLD.groundY, 1360);
   }
 }
 
+/** Contact shadows: a thin dark ellipse on the ground directly under a
+ * wheel, ball or crate close to the ground, so the part reads as resting
+ * ON the ground instead of floating over it. Only on flat ground (not the
+ * demo castle hill, not over the bridge chasm); the shadow fades as the
+ * part leaves the ground. */
+function drawContactShadows(ctx, world) {
+  if (world.challengeId === 'demo') return;
+  const groundY = WORLD.groundY;
+  const shadow = (x, yBottom, rx) => {
+    const gap = groundY - yBottom;
+    if (gap < -6 || gap > 40) return;
+    if (world.challengeId === 'bridge' && x > 430 && x < 720) return;
+    ctx.fillStyle = `rgba(0, 0, 0, ${(0.24 * Math.max(0, 1 - gap / 40)).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(x, groundY + 4, rx, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  for (const part of world.parts) {
+    if (part.kind === 'wheel') {
+      const hub = part.hub || part.particles[0];
+      if (hub) shadow(hub.x, hub.y + (part.radius || 14), (part.radius || 14) * 0.9);
+    } else if (part.kind === 'ball' || part.kind === 'wreck') {
+      const p = part.particles[0];
+      if (p) shadow(p.x, p.y + (part.radius || 12), (part.radius || 12) * 0.9);
+    } else if (part.kind === 'crate') {
+      let cx = 0;
+      let bottom = -Infinity;
+      for (const p of part.particles) {
+        cx += p.x;
+        bottom = Math.max(bottom, p.y);
+      }
+      shadow(cx / part.particles.length, bottom, 26);
+    }
+  }
+  if (world.cart) {
+    for (const wheel of world.cart.wheels) {
+      const hub = wheel.hub || wheel.particles[0];
+      if (hub) shadow(hub.x, hub.y + (wheel.radius || 14), (wheel.radius || 14) * 0.9);
+    }
+  }
+}
+
 function drawCliff(ctx, x, w, top) {
-  ctx.fillStyle = '#6b5138';
-  ctx.fillRect(x, top, w, 720 - top);
+  // Vertical gradient, darker toward the bottom: the cliff reads as deep
+  // rock instead of a flat brown block.
+  const grad = ctx.createLinearGradient(0, top, 0, 820);
+  grad.addColorStop(0, '#6b5138');
+  grad.addColorStop(1, '#453220');
+  ctx.fillStyle = grad;
+  ctx.fillRect(x, top, w, 820 - top);
   ctx.fillStyle = '#7d6244';
   ctx.fillRect(x, top, w, 10);
   // Rock strata.
@@ -188,6 +273,15 @@ function drawCliff(ctx, x, w, top) {
     ctx.lineTo(x + w - 6, y + (i % 2 === 0 ? 4 : -4));
     ctx.stroke();
   }
+  // Small stones embedded in the strata, at deterministic spots.
+  ctx.fillStyle = '#5d4630';
+  for (let i = 0; i < 4; i += 1) {
+    const sx = x + 14 + ((i * 53 + 11) % Math.max(20, w - 28));
+    const sy = top + 34 + i * 24;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, 7, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
   drawGrass(ctx, x, top, w);
 }
 
@@ -195,11 +289,15 @@ function drawGrass(ctx, x, top, w) {
   ctx.fillStyle = '#5e8a4a';
   ctx.fillRect(x, top - 4, w, 10);
   ctx.fillStyle = '#6fa055';
+  // Blades vary in height and width by a deterministic hash of their x, so
+  // the grass reads as grown, not stamped: no two neighbouring blades match.
   for (let gx = x + 8; gx < x + w - 8; gx += 18) {
+    const bh = 6 + ((gx * 37) % 10);
+    const bw = 6 + ((gx * 13) % 5);
     ctx.beginPath();
     ctx.moveTo(gx, top - 4);
-    ctx.lineTo(gx + 4, top - 12);
-    ctx.lineTo(gx + 8, top - 4);
+    ctx.lineTo(gx + bw / 2, top - 4 - bh);
+    ctx.lineTo(gx + bw, top - 4);
     ctx.fill();
   }
   // Dirt speckles.
@@ -253,16 +351,18 @@ function drawChallengeMarks(ctx, world) {
     ctx.fillText('FINISH', x - 8, y + 22);
   }
   if (id === 'demo') {
-    // The crane the wrecking balls hang from, over the castle.
+    // The crane the wrecking balls hang from, over the castle. The pivot
+    // sits low (y 200) so the bracket reads at the cover shot's top edge:
+    // rope, bracket and ball tell the whole story in one frame.
     ctx.strokeStyle = '#3a3f46';
     ctx.lineWidth = 8;
     ctx.beginPath();
-    ctx.moveTo(880, 90);
-    ctx.lineTo(880, 40);
-    ctx.lineTo(940, 40);
+    ctx.moveTo(880, 200);
+    ctx.lineTo(880, 150);
+    ctx.lineTo(940, 150);
     ctx.stroke();
     ctx.fillStyle = '#3a3f46';
-    ctx.fillRect(868, 84, 24, 12);
+    ctx.fillRect(868, 194, 24, 12);
     ctx.fillStyle = '#e8e4d8';
     ctx.font = 'bold 13px system-ui, sans-serif';
     ctx.fillText(`WRECKING BALLS: ${'●'.repeat(world.ballsLeft)}${'○'.repeat(Math.max(0, 3 - world.ballsLeft))}`, 905, 120);
@@ -320,6 +420,15 @@ function drawBeam(ctx, part) {
   const nx = -dy / len;
   const ny = dx / len;
   ctx.save();
+  // A thin dark outline behind the beam: the beam gets a sharp edge and
+  // reads as a solid object with dimension instead of a flat colour bar.
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+  ctx.lineWidth = w + 2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(c.a.x, c.a.y);
+  ctx.lineTo(c.b.x, c.b.y);
+  ctx.stroke();
   ctx.strokeStyle = color;
   ctx.lineWidth = w;
   ctx.lineCap = 'round';
@@ -360,30 +469,60 @@ function drawRope(ctx, part) {
   // Each link is coloured by its own strain, like a beam: the rope is a
   // load-bearing part (it holds a 16-mass ball at 26-32% of breaking
   // strain), so its load reads instead of hiding behind a flat colour.
-  ctx.save();
-  ctx.lineCap = 'round';
+  // The calm colour is a neutral cream-grey, so the stressed colour stands
+  // out against it. A loaded link gets a wide amber halo plus a bright
+  // core (yellow to red by strain): the 3px rope is too thin for a subtle
+  // tint to read (at the cover capture the rope runs at 26% of breaking
+  // strain, a 2% colour blend), so the load needs width + glow, and the
+  // dark centre line is skipped while loaded so it cannot dim the core.
+  let maxRatio = 0;
   for (const c of part.constraints) {
     if (c.broken) continue;
-    ctx.strokeStyle = stressColor(c.strain, c.breakStrain, material.color);
-    ctx.lineWidth = 3;
+    maxRatio = Math.max(maxRatio, Math.abs(c.strain) / Math.max(0.01, c.breakStrain));
+  }
+  const loaded = maxRatio >= 0.25;
+  ctx.save();
+  ctx.lineCap = 'round';
+  if (loaded) {
+    ctx.strokeStyle = maxRatio >= 0.65 ? 'rgba(255, 59, 47, 0.45)' : 'rgba(255, 165, 30, 0.45)';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    let started = false;
+    for (const c of part.constraints) {
+      if (c.broken) continue;
+      if (!started) {
+        ctx.moveTo(c.a.x, c.a.y);
+        started = true;
+      }
+      ctx.lineTo(c.b.x, c.b.y);
+    }
+    ctx.stroke();
+  }
+  for (const c of part.constraints) {
+    if (c.broken) continue;
+    const ratio = Math.abs(c.strain) / Math.max(0.01, c.breakStrain);
+    ctx.strokeStyle = ratio < 0.25 ? material.color : mixColor('#ffb703', '#ff3b2f', Math.min(1, (ratio - 0.25) / 0.4));
+    ctx.lineWidth = loaded ? 4 : 3;
     ctx.beginPath();
     ctx.moveTo(c.a.x, c.a.y);
     ctx.lineTo(c.b.x, c.b.y);
     ctx.stroke();
   }
-  ctx.strokeStyle = material.dark;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  let started = false;
-  for (const c of part.constraints) {
-    if (c.broken) continue;
-    if (!started) {
-      ctx.moveTo(c.a.x, c.a.y);
-      started = true;
+  if (!loaded) {
+    ctx.strokeStyle = material.dark;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    let started = false;
+    for (const c of part.constraints) {
+      if (c.broken) continue;
+      if (!started) {
+        ctx.moveTo(c.a.x, c.a.y);
+        started = true;
+      }
+      ctx.lineTo(c.b.x, c.b.y);
     }
-    ctx.lineTo(c.b.x, c.b.y);
+    ctx.stroke();
   }
-  ctx.stroke();
   ctx.restore();
 }
 
@@ -446,6 +585,9 @@ function drawBall(ctx, world, part) {
 function drawCrate(ctx, part) {
   const pts = part.particles;
   if (pts.length < 4) return;
+  const cx = (pts[0].x + pts[1].x + pts[2].x + pts[3].x) / 4;
+  const cy = (pts[0].y + pts[1].y + pts[2].y + pts[3].y) / 4;
+  const inset = (p, t) => ({ x: p.x + (cx - p.x) * t, y: p.y + (cy - p.y) * t });
   ctx.save();
   ctx.beginPath();
   ctx.moveTo(pts[0].x, pts[0].y);
@@ -456,6 +598,38 @@ function drawCrate(ctx, part) {
   ctx.strokeStyle = '#6d4a22';
   ctx.lineWidth = 3;
   ctx.stroke();
+  // Inner bevel frame: a smaller quad in a lighter tone, so the face reads
+  // as a framed panel instead of a flat fill.
+  const b = pts.map((p) => inset(p, 0.14));
+  ctx.strokeStyle = 'rgba(217, 165, 94, 0.65)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(b[0].x, b[0].y);
+  for (let i = 1; i < 4; i += 1) ctx.lineTo(b[i].x, b[i].y);
+  ctx.closePath();
+  ctx.stroke();
+  // Top-edge highlight: light along the first edge, so the crate's
+  // orientation and weight read even mid-tumble.
+  ctx.strokeStyle = 'rgba(255, 230, 180, 0.7)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  ctx.lineTo(pts[1].x, pts[1].y);
+  ctx.stroke();
+  // Two plank gaps across the face: lines at one and two thirds between
+  // the left and right edges, so the crate reads as three stacked planks.
+  ctx.strokeStyle = '#8a5c2c';
+  ctx.lineWidth = 2;
+  for (const t of [1 / 3, 2 / 3]) {
+    const lx = pts[0].x + (pts[3].x - pts[0].x) * t;
+    const ly = pts[0].y + (pts[3].y - pts[0].y) * t;
+    const rx = pts[1].x + (pts[2].x - pts[1].x) * t;
+    const ry = pts[1].y + (pts[2].y - pts[1].y) * t;
+    ctx.beginPath();
+    ctx.moveTo(lx, ly);
+    ctx.lineTo(rx, ry);
+    ctx.stroke();
+  }
   // Cross planks.
   ctx.strokeStyle = '#8a5c2c';
   ctx.lineWidth = 4;
@@ -465,6 +639,13 @@ function drawCrate(ctx, part) {
   ctx.moveTo(pts[1].x, pts[1].y);
   ctx.lineTo(pts[3].x, pts[3].y);
   ctx.stroke();
+  // Four corner nails.
+  ctx.fillStyle = '#5d3d1c';
+  for (const p of pts) {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -567,13 +748,18 @@ export function recordTrail(id, x, y) {
 }
 
 function drawTrail(ctx, id, color) {
+  // A tapered ribbon, not a thin line: the trail widens and brightens
+  // toward the moving part, so the arc reads as speed and force instead
+  // of a faint scratch.
   const trail = trails.get(id);
   if (!trail || trail.length < 3) return;
   ctx.save();
+  ctx.lineCap = 'round';
   for (let i = 1; i < trail.length; i += 1) {
+    const t = i / (trail.length - 1);
     ctx.strokeStyle = color;
-    ctx.globalAlpha = (i / trail.length) * 0.25;
-    ctx.lineWidth = 3;
+    ctx.globalAlpha = 0.08 + t * 0.47;
+    ctx.lineWidth = 2 + t * 8;
     ctx.beginPath();
     ctx.moveTo(trail[i - 1].x, trail[i - 1].y);
     ctx.lineTo(trail[i].x, trail[i].y);
@@ -587,11 +773,32 @@ function drawDust(ctx, world) {
     ctx.save();
     ctx.globalAlpha = Math.max(0, d.life) * 0.7;
     ctx.fillStyle = d.color;
-    ctx.beginPath();
-    ctx.arc(d.x, d.y, d.size, 0, Math.PI * 2);
-    ctx.fill();
+    if (d.chip) {
+      // A spinning wood chip: a thin rectangle tumbling as it flies.
+      ctx.translate(d.x, d.y);
+      ctx.rotate(d.angle || 0);
+      ctx.fillRect(-d.size, -d.size * 0.3, d.size * 2, d.size * 0.6);
+    } else {
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
+  // Shockwave rings: a thin expanding circle fading out from a hard hit.
+  for (const r of world.engine.rings || []) drawImpactRing(ctx, r);
+}
+
+/** One shockwave ring: a thin expanding circle fading out from a hard hit. */
+function drawImpactRing(ctx, r) {
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, r.life) * 0.5;
+  ctx.strokeStyle = '#ffe2a0';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawGrid(ctx, world) {
@@ -614,6 +821,21 @@ function drawGrid(ctx, world) {
   ctx.restore();
 }
 
+/** One snap-target ring: the point a beam will land on, drawn as a target. */
+function drawSnapRing(ctx, x, y) {
+  ctx.save();
+  ctx.strokeStyle = '#ffe066';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(x, y, 9, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#ffe066';
+  ctx.beginPath();
+  ctx.arc(x, y, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 /** The drag ghost: the beam about to be placed, with its length. */
 function drawGhost(ctx, ghost) {
   ctx.save();
@@ -627,17 +849,40 @@ function drawGhost(ctx, ghost) {
   ctx.lineTo(ghost.x2, ghost.y2);
   ctx.stroke();
   ctx.setLineDash([]);
-  // Snap points.
-  ctx.fillStyle = '#ffe066';
-  for (const [x, y] of [[ghost.x1, ghost.y1], [ghost.x2, ghost.y2]]) {
-    ctx.beginPath();
-    ctx.arc(x, y, 5, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  // Snap-target rings: the two points the beam will land on read as
+  // targets, not just dots.
+  drawSnapRing(ctx, ghost.x1, ghost.y1);
+  drawSnapRing(ctx, ghost.x2, ghost.y2);
+  // Length + angle in a dark pill, so placement precision reads at a
+  // glance: the beam's length and its angle off horizontal.
   const len = Math.round(Math.hypot(ghost.x2 - ghost.x1, ghost.y2 - ghost.y1));
-  ctx.fillStyle = '#fff';
+  const angle = Math.round(Math.atan2(ghost.y1 - ghost.y2, ghost.x2 - ghost.x1) * 180 / Math.PI);
+  const label = `${len}px · ${angle}°${valid ? '' : ' — too long'}`;
   ctx.font = 'bold 13px system-ui, sans-serif';
-  ctx.fillText(`${len}px${valid ? '' : ' — too long'}`, (ghost.x1 + ghost.x2) / 2 + 10, (ghost.y1 + ghost.y2) / 2 - 10);
+  const tw = ctx.measureText(label).width;
+  const mx = (ghost.x1 + ghost.x2) / 2;
+  const my = (ghost.y1 + ghost.y2) / 2 - 22;
+  const pad = 8;
+  const rx = mx - tw / 2 - pad;
+  const ry = my - 11;
+  const rw = tw + pad * 2;
+  const rh = 22;
+  ctx.fillStyle = 'rgba(20, 18, 42, 0.82)';
+  ctx.beginPath();
+  ctx.moveTo(rx + 6, ry);
+  ctx.lineTo(rx + rw - 6, ry);
+  ctx.arcTo(rx + rw, ry, rx + rw, ry + 6, 6);
+  ctx.lineTo(rx + rw, ry + rh - 6);
+  ctx.arcTo(rx + rw, ry + rh, rx + rw - 6, ry + rh, 6);
+  ctx.lineTo(rx + 6, ry + rh);
+  ctx.arcTo(rx, ry + rh, rx, ry + rh - 6, 6);
+  ctx.lineTo(rx, ry + 6);
+  ctx.arcTo(rx, ry, rx + 6, ry, 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, mx, my + 4);
   ctx.restore();
 }
 

@@ -60,8 +60,19 @@ function makeUi() {
 function updateHud() {
   const world = state.world;
   const budget = budgetLeft(world);
-  document.getElementById('budget').textContent = budget === Infinity ? '∞' : `${budget} left`;
-  document.getElementById('parts-used').textContent = `Used: ${world.partsUsed}`;
+  const budgetEl = document.getElementById('budget');
+  const usedEl = document.getElementById('parts-used');
+  if (world.challengeId === 'demo') {
+    // Demolition has no build budget: "0 left | Used: 0" next to
+    // "Ball (2 left)" is redundant noise, so hide both pills.
+    budgetEl.style.display = 'none';
+    usedEl.style.display = 'none';
+  } else {
+    budgetEl.style.display = '';
+    usedEl.style.display = '';
+    budgetEl.textContent = budget === Infinity ? '∞' : `${budget} left`;
+    usedEl.textContent = `Used: ${world.partsUsed}`;
+  }
   document.getElementById('mayhem').textContent = `Mayhem: ${world.mayhem}`;
   const stars = world.bestStars[world.challengeId] || 0;
   document.getElementById('stars').textContent = `★`.repeat(stars) + `☆`.repeat(Math.max(0, 3 - stars));
@@ -228,6 +239,10 @@ function boot() {
       tab.classList.toggle('active', tab.dataset.challenge === state.world.challengeId);
     });
     updateHud();
+    // In shot mode the top message box only repeats the goal text that
+    // is already in the bottom bar: hide it so the canvas is clean.
+    const messageEl = document.getElementById('message');
+    if (messageEl) messageEl.style.display = 'none';
     document.title = 'shot-ready';
     return;
   }

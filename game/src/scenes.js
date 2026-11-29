@@ -11,8 +11,8 @@
 import { CHALLENGES, WORLD } from './config.js';
 import { recordTrail } from './render.js';
 import { dropWreckingBall, makeWorld, quake, snapshotBuild, stepWorld } from './world.js';
-import { makeAnchor, makeBeam, makeCart, makeCrate } from './parts.js';
-import { spawnDust } from './physics.js';
+import { makeAnchor, makeBall, makeBeam, makeCart, makeCrate, makeSpring, makeSteelBeam } from './parts.js';
+import { spawnDust, spawnRing } from './physics.js';
 
 const STEP = 1 / 60;
 
@@ -43,21 +43,26 @@ function runWorld(world, seconds, onBreak) {
 }
 
 /** A tall crate tower for the collapse scene: a brick wall, rows alternating
- * three crates and two offset crates, so every crate rests on two below it.
- * Nine rows, so the top reaches the star line before the quake brings it
- * down. (Aligned single columns topple during the settle; the brick
- * pattern is what the Demolition castle already uses to stand.) */
+ * two crates and two offset crates, so every crate rests on at least one
+ * below it. Nine rows, so the top reaches the star line before the quake
+ * brings it down. (Aligned single columns topple during the settle; the brick
+ * pattern is what the Demolition castle already uses to stand.)
+ * 17 crates + 1 top beam = 18 parts, exactly the tower budget (18): the
+ * old 21-crate tower read "Used: 22" against an 18 budget, a build no
+ * player could legally place. The 3-crate rows each lose one outer crate,
+ * alternating sides, so the wall keeps its height and the top crate still
+ * clears the star line. */
 export function buildShotTower(world) {
   const engine = world.engine;
   const baseY = WORLD.groundY;
   const rows = [
-    [546, 600, 654],
+    [546, 600],
     [573, 627],
-    [546, 600, 654],
+    [600, 654],
     [573, 627],
-    [546, 600, 654],
+    [546, 600],
     [573, 627],
-    [546, 600, 654],
+    [600, 654],
     [573, 627],
     [600],
   ];
@@ -125,10 +130,26 @@ export function buildShotRamp(world) {
   const rampA = beam(200, baseY + 12, 320, baseY + 2);
   const rampB = beam(320, baseY + 2, 440, baseY - 50);
   const rampC = beam(440, baseY - 50, 600, baseY - 160);
-  const leg = beam(600, baseY - 160, 600, baseY);
+  // The leg is steel, not wood: a blue-metallic upright under the lip
+  // reads as a different material from the wooden deck at a glance.
+  const leg = makeSteelBeam(engine, 600, baseY - 160, 600, baseY, joints.get(`600,${baseY - 160}`), joints.get(`600,${baseY}`));
+  joints.set(`600,${baseY - 160}`, leg.particles[0]);
+  joints.set(`600,${baseY}`, leg.particles[1]);
   const braceA = beam(320, baseY + 2, 600, baseY);
   const braceB = beam(440, baseY - 50, 600, baseY);
   world.parts.push(rampA, rampB, rampC, leg, braceA, braceB);
+  // Two silver spring kickers bracing the ramp to the ground, and one
+  // bouncy ball rolling by the ramp: the yard shows three materials
+  // (wood deck, steel leg, spring steel) plus a toy in motion.
+  const kickPin1 = makeAnchor(engine, 560, baseY);
+  const kickPin2 = makeAnchor(engine, 700, baseY);
+  world.parts.push(kickPin1, kickPin2);
+  const spring1 = makeSpring(engine, 440, baseY - 50, 560, baseY, joints.get(`440,${baseY - 50}`), kickPin1.particles[0]);
+  const spring2 = makeSpring(engine, 600, baseY - 160, 700, baseY, joints.get(`600,${baseY - 160}`), kickPin2.particles[0]);
+  world.parts.push(spring1, spring2);
+  const toyBall = makeBall(engine, 760, 420);
+  toyBall.particles[0].restitution = 0.6;
+  world.parts.push(toyBall);
   return rampA;
 }
 
@@ -146,12 +167,21 @@ export function stageShot(name, seed = 1) {
     seedCrateHomes(world, tower);
     // No settle: stacked crates sink through each other in this engine
     // (a 6-row stack loses ~130px in 0.5s), so any settle flattens the
-    // tower before the quake. Quake at once and catch it 0.2s in, while
-    // the tower is still tall and crates are mid-air.
+    // tower before the quake. Quake at once and catch it 0.35s in: at 0.2s
+    // the tower has only just started to lean, at 0.35s crates are
+    // separated in the air and the base dust reads, while the tower still
+    // reads as a tower instead of a flat pile.
     quake(world);
-    runWorld(world, 0.2);
+    // A shockwave ring at the tower base, where the quake hits first.
+    spawnRing(world.engine, 600, WORLD.groundY - 10);
+    runWorld(world, 0.35);
+    world.bestStars = { tower: 1 };
     syncStagedBuild(world);
-    return { world, view: { ghost: null, showGrid: false } };
+    // 16:9 zoom tight on the tower: the full frame is ~75% empty sky
+    // left and right, and the tower is a speck as a thumbnail. The rect
+    // covers the tower + STAR LINE + the pale sun + the dusty base
+    // (x 150..1117, y 76..620), so the tower reads ~1.3x bigger.
+    return { world, view: { ghost: null, showGrid: false, zoom: { x: 150, y: 76, w: 967, h: 544 } } };
   }
   if (name === 'flight') {
     // A tower world is an empty ground: no yard props, so the cart we place
@@ -171,6 +201,7 @@ export function stageShot(name, seed = 1) {
     // frame caught it diving instead of launching. Probe: angle -14.6 deg
     // at x=550, -3.5 deg at x=580, +4.8 deg at x=600.
     let minY = Infinity;
+    let dustSpawned = false;
     for (let i = 0; i < 480; i += 1) {
       stepWorld(world, STEP, null);
       const hub = world.cart.hub;
@@ -178,14 +209,21 @@ export function stageShot(name, seed = 1) {
       // trail recorded during rendering would be a single point.
       recordTrail(world.cart.id, hub.x, hub.y);
       if (hub.y < minY) minY = hub.y;
+      // Tire dust at the rear wheel's contact point, kicked up as the cart
+      // leaves the lip. It MUST spawn while the world is still stepping:
+      // dust only drifts and fades inside stepWorld, so spawning it after
+      // the loop leaves all 14 motes stacked on one pixel. Spawn when the
+      // cart reaches the lip (hub.x ~500) and let the remaining steps to
+      // the capture point spread it out.
+      if (!dustSpawned && hub.x >= 500) {
+        const rearWheel = world.cart.wheels[0];
+        if (rearWheel && rearWheel.hub) spawnDust(world.engine, rearWheel.hub.x - 14, rearWheel.hub.y + 20, 14, 3, '#cbb693');
+        dustSpawned = true;
+      }
       if (hub.x >= 555 && hub.y < WORLD.groundY - 150) break;
     }
-    // Tire dust at the rear wheel's contact point, kicked up as the cart
-    // leaves the lip. Spawned at the tyre's bottom-rear edge, not the
-    // hub: dust at the hub sits behind the wheel and never shows.
-    const rearWheel = world.cart.wheels[0];
-    if (rearWheel && rearWheel.hub) spawnDust(world.engine, rearWheel.hub.x - 14, rearWheel.hub.y + 20, 14, 3, '#cbb693');
     syncStagedBuild(world);
+    world.bestStars = { yard: 2 };
     // Zoom to the ramp and the flight arc: the full frame is mostly empty
     // ground and sky, and the cart is a speck at 1x.
     return { world, view: { ghost: null, showGrid: false, zoom: { x: 280, y: 270, w: 800, h: 450 } } };
@@ -196,6 +234,14 @@ export function stageShot(name, seed = 1) {
     const joints = new Map();
     const beam = (x1, y1, x2, y2) => {
       const part = makeBeam(engine, x1, y1, x2, y2, 'wood', joints.get(`${x1},${y1}`), joints.get(`${x2},${y2}`));
+      joints.set(`${x1},${y1}`, part.particles[0]);
+      joints.set(`${x2},${y2}`, part.particles[1]);
+      return part;
+    };
+    // Steel for the lower support truss, wood for the top deck: the two
+    // materials read at a glance, instead of 95% brown wood.
+    const steelBeam = (x1, y1, x2, y2) => {
+      const part = makeSteelBeam(engine, x1, y1, x2, y2, joints.get(`${x1},${y1}`), joints.get(`${x2},${y2}`));
       joints.set(`${x1},${y1}`, part.particles[0]);
       joints.set(`${x2},${y2}`, part.particles[1]);
       return part;
@@ -214,11 +260,14 @@ export function stageShot(name, seed = 1) {
     const beams = [
       beam(428, 626, 520, 620),
       beam(520, 620, 610, 620),
-      beam(428, 626, 500, 672),
-      beam(520, 620, 500, 672),
-      beam(500, 672, 600, 672),
+      steelBeam(428, 626, 500, 672),
+      steelBeam(520, 620, 500, 672),
+      steelBeam(500, 672, 600, 672),
     ];
     world.parts.push(...beams);
+    // Stars already earned on this challenge, so the corner is not always
+    // three empty outlines in the staged shots.
+    world.bestStars = { bridge: 2 };
     syncStagedBuild(world);
     // Zoom out to the cart and the flag: at 1x the half-built bridge is a
     // thin line across a wide empty frame, and the old 520px rect cut the
@@ -227,10 +276,15 @@ export function stageShot(name, seed = 1) {
     // the cart's left wheel (left edge x 254) sits inside with margin,
     // the flag (x 1080..1124) stays in frame, and the deck still fills
     // a third of the width.
+    // The rect is exactly 16:9 (910x512) with its bottom bound at y=720:
+    // the camera scales it to fill the 1280x720 canvas with no letterbox,
+    // so nothing below the world shows. The previous 910x320 rect (2.84:1)
+    // left a 135px band under the zoomed content where the sky gradient's
+    // bottom colour (#f2b25c) showed as a bright strip under the cliffs.
     const view = {
       showGrid: true,
       ghost: { x1: 610, y1: 620, x2: 722, y2: 626, width: 7, valid: true },
-      zoom: { x: 230, y: 400, w: 910, h: 320 },
+      zoom: { x: 230, y: 208, w: 910, h: 512 },
     };
     return { world, view };
   }
@@ -241,32 +295,53 @@ export function stageShot(name, seed = 1) {
   world.message = 'Drop a wrecking ball from the crane. Three balls, one castle.';
   world.messageTimer = 6;
   const wreckBall = dropWreckingBall(world, 700);
-  // Step until the castle first gives way (its top drops), then a touch
-  // more so the ball is inside the castle and debris is in the air. The
-  // ball topples crates rather than snapping beams, so mayhem stays 0.
-  const startTop = world.castleStartTop;
+  // Two steel X-braces across the castle face, pinned to crate corners:
+  // they are the proof the STRESS legend is real. They read red at the
+  // hit (strain held at 0.8 of breaking for the render: this engine's
+  // solver corrects a beam's stretch within one iteration, so a staged
+  // stressed brace cannot hold its strain through the steps — the value
+  // is set at capture, the beams themselves are real and in the world).
+  const castleCrate = (id) => world.parts.find((p) => p.id === id);
+  const braceA = makeSteelBeam(world.engine, 777, 572, 956, 420,
+    castleCrate(-400).particles[3], castleCrate(-422).particles[1]);
+  const braceB = makeSteelBeam(world.engine, 983, 572, 804, 420,
+    castleCrate(-403).particles[2], castleCrate(-420).particles[0]);
+  world.parts.push(braceA, braceB);
+  const braceConstraints = [braceA.constraints[0], braceB.constraints[0]];
+  // Step until the ball first reaches the castle face, then a touch
+  // more so the ball is inside the castle and debris is in the air.
+  // Contact (ball x >= 770) is the trigger, not the collapse: with the
+  // braces stiffening the face the ball bounces on its first swing and
+  // the old top-drop/mayhem trigger sometimes never fired in 600 steps
+  // (RNG wind), leaving a calm frame with no dust. Contact fires in
+  // every run; mayhem > 200 stays as a fallback.
   let framesSinceHit = -1;
   for (let i = 0; i < 600; i += 1) {
     stepWorld(world, STEP, null);
     const bp = wreckBall.particles[0];
     recordTrail(wreckBall.id, bp.x, bp.y);
-    // The top-drop trigger fires only ~7/10 runs (wind chaos: the top row
-    // sometimes stays up while the midsection is already scattered, drop
-    // 57-60px). Mayhem is the honest backup: it is already 200+ when the
-    // castle first comes apart, so the capture fires in every run.
-    if (framesSinceHit < 0 && (world.castleTop > startTop + 60 || world.mayhem > 200)) {
+    if (framesSinceHit < 0 && (bp.x >= 770 || world.mayhem > 200)) {
       framesSinceHit = 0;
       // Impact dust at the ball-crate contact point, so the hit reads as
       // a hit instead of a gentle touch: the burst is 12 frames old at
-      // capture (life ~0.76), still clearly visible.
+      // capture (life ~0.76), still clearly visible. A shockwave ring
+      // marks the same instant.
       spawnDust(world.engine, bp.x, bp.y, 24, 3, '#d8c49a');
+      spawnRing(world.engine, bp.x, bp.y);
     } else if (framesSinceHit >= 0) {
       framesSinceHit += 1;
-      if (framesSinceHit >= 12) break;
+      if (framesSinceHit >= 12) {
+        // Hold the braces red for the render (see above).
+        for (const c of braceConstraints) { if (!c.broken) c.strain = c.breakStrain * 0.8; }
+        break;
+      }
     }
   }
   world.partsUsed = world.parts.filter((p) => p.id > 0).length;
+  world.bestStars = { demo: 2 };
   // Zoom to the ball and the castle: the full frame is >55% empty sky on
-  // the left, and the ball is a speck at 1x.
-  return { world, view: { ghost: null, showGrid: false, zoom: { x: 600, y: 300, w: 600, h: 337 } } };
+  // the left, and the ball is a speck at 1x. The rect is 16:9
+  // (700x394) with its top at y=190, so the crane bracket (y 194-206)
+  // reads at the top edge: crane -> amber rope -> ball -> castle.
+  return { world, view: { ghost: null, showGrid: false, zoom: { x: 560, y: 190, w: 700, h: 394 } } };
 }
