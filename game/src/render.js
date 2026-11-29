@@ -130,24 +130,29 @@ function drawHills(ctx, world, width, height) {
   ctx.lineTo(0, height);
   ctx.fill();
   // Distant Tumbleyard silhouettes on the far horizon: a thin crane and a
-  // couple of spindly trees, in the far-hill colour so they read as far
-  // away, not as foreground props. Their bases sit on the far hill line.
-  // The crane stands at x=240, far left and clear of the castle (x 745+)
-  // so it never competes with the demolition crane at x=880.
+  // spindly tree, in the far-hill colour so they read as far away, not as
+  // foreground props. Their bases sit on the far hill line.
+  // The crane stands at x=420: fully inside every shot zoom (build starts
+  // 230, collapse 150, flight 280), clear of the cart (x 254-360 in
+  // build), the tower (x ~600) and the FINISH flag (x 1080). The old
+  // x=240 put the jib past the build zoom's left edge and the mast right
+  // behind the cart's wheels. The second tree (x=1030) read as a lollipop
+  // next to the falling crates / FINISH flag, so it is gone; the x=180
+  // tree stays.
   const hillTopAt = (x) => 520 + Math.sin(x * palette.hillFar[1] + 1.2) * palette.hillFar[0];
   ctx.strokeStyle = palette.far;
   ctx.fillStyle = palette.far;
-  const craneY = hillTopAt(240);
+  const craneY = hillTopAt(420);
   ctx.lineWidth = 4;
   ctx.beginPath();
-  ctx.moveTo(240, craneY);
-  ctx.lineTo(240, craneY - 64);
-  ctx.moveTo(240, craneY - 64);
-  ctx.lineTo(308, craneY - 58);
-  ctx.moveTo(240, craneY - 64);
-  ctx.lineTo(208, craneY - 60);
+  ctx.moveTo(420, craneY);
+  ctx.lineTo(420, craneY - 64);
+  ctx.moveTo(420, craneY - 64);
+  ctx.lineTo(488, craneY - 58);
+  ctx.moveTo(420, craneY - 64);
+  ctx.lineTo(388, craneY - 60);
   ctx.stroke();
-  for (const tx of [180, 1030]) {
+  for (const tx of [180]) {
     const ty = hillTopAt(tx);
     // A round canopy on a trunk: the old triangle read as an arrowhead
     // pointing up, not as a tree.
@@ -196,14 +201,31 @@ function drawTerrain(ctx, world) {
     drawGrass(ctx, -40, WORLD.groundY, 1360);
     // The castle hill: a flat-topped mound whose top matches the physics
     // box (flat at y=572, x 775-985), sloping down to the ground.
-    ctx.fillStyle = '#6b5138';
+    // A vertical gradient (pale top, deep base) + two rock strata, clipped
+    // to the mound, so the hill reads as built earth instead of a flat
+    // brown block. Same strata style as the cliffs in drawCliff.
+    ctx.save();
     ctx.beginPath();
     ctx.moveTo(745, WORLD.groundY);
     ctx.lineTo(775, 572);
     ctx.lineTo(985, 572);
     ctx.lineTo(1015, WORLD.groundY);
     ctx.closePath();
-    ctx.fill();
+    ctx.clip();
+    const moundGrad = ctx.createLinearGradient(0, 572, 0, WORLD.groundY);
+    moundGrad.addColorStop(0, '#7d6244');
+    moundGrad.addColorStop(1, '#453220');
+    ctx.fillStyle = moundGrad;
+    ctx.fillRect(745, 572, 270, WORLD.groundY - 572);
+    ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(745, 590);
+    ctx.lineTo(1015, 586);
+    ctx.moveTo(745, 606);
+    ctx.lineTo(1015, 602);
+    ctx.stroke();
+    ctx.restore();
     drawGrass(ctx, 775, 572, 210);
   } else {
     ctx.fillStyle = groundGrad;
@@ -214,19 +236,21 @@ function drawTerrain(ctx, world) {
 
 /** Contact shadows: a thin dark ellipse on the ground directly under a
  * wheel, ball or crate close to the ground, so the part reads as resting
- * ON the ground instead of floating over it. Only on flat ground (not the
- * demo castle hill, not over the bridge chasm); the shadow fades as the
- * part leaves the ground. */
+ * ON the ground instead of floating over it. The shadow plane is the
+ * flat ground — except in demo, where the castle sits on a flat-topped
+ * mound (top y=572, x 775-985): a crate on the mound is shadowed on the
+ * mound top, not on the flat ground 48px below it (that would read as
+ * floating). The shadow fades as the part leaves its plane. */
 function drawContactShadows(ctx, world) {
-  if (world.challengeId === 'demo') return;
   const groundY = WORLD.groundY;
   const shadow = (x, yBottom, rx) => {
-    const gap = groundY - yBottom;
+    const planeY = world.challengeId === 'demo' && x >= 775 && x <= 985 ? 572 : groundY;
+    const gap = planeY - yBottom;
     if (gap < -6 || gap > 40) return;
     if (world.challengeId === 'bridge' && x > 430 && x < 720) return;
     ctx.fillStyle = `rgba(0, 0, 0, ${(0.24 * Math.max(0, 1 - gap / 40)).toFixed(3)})`;
     ctx.beginPath();
-    ctx.ellipse(x, groundY + 4, rx, 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, planeY + 4, rx, 5, 0, 0, Math.PI * 2);
     ctx.fill();
   };
   for (const part of world.parts) {
@@ -316,6 +340,14 @@ function drawChallengeMarks(ctx, world) {
     // The star line the tower must reach.
     const y = world.challenge.starLineY;
     ctx.save();
+    // A soft gold halo behind the star line: a faint vertical wash so
+    // the line reads as luminous, not a flat dash. Warm only, 0.22 alpha.
+    const halo = ctx.createLinearGradient(0, y - 22, 0, y + 22);
+    halo.addColorStop(0, 'rgba(255, 224, 102, 0)');
+    halo.addColorStop(0.5, 'rgba(255, 224, 102, 0.22)');
+    halo.addColorStop(1, 'rgba(255, 224, 102, 0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(60, y - 22, 1160, 44);
     ctx.strokeStyle = '#ffe066';
     ctx.lineWidth = 3;
     ctx.setLineDash([14, 10]);
@@ -517,6 +549,24 @@ function drawRope(ctx, part) {
     ctx.lineTo(c.b.x, c.b.y);
   }
   ctx.stroke();
+  // A hot cream filament down the centre of a loaded rope: the warm
+  // ember accent, #fff3c4 only — never cold neon. It sits inside the
+  // amber core so the load reads as heat, not as a flat colour bar.
+  if (loaded) {
+    ctx.strokeStyle = '#fff3c4';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    let filStarted = false;
+    for (const c of part.constraints) {
+      if (c.broken) { filStarted = false; continue; }
+      if (!filStarted) {
+        ctx.moveTo(c.a.x, c.a.y);
+        filStarted = true;
+      }
+      ctx.lineTo(c.b.x, c.b.y);
+    }
+    ctx.stroke();
+  }
   if (!loaded) {
     ctx.strokeStyle = material.dark;
     ctx.lineWidth = 1;
@@ -602,7 +652,11 @@ function drawCrate(ctx, part) {
   ctx.moveTo(pts[0].x, pts[0].y);
   for (let i = 1; i < 4; i += 1) ctx.lineTo(pts[i].x, pts[i].y);
   ctx.closePath();
-  ctx.fillStyle = '#a4713a';
+  // Three deterministic warm wood tones (by part id), so a stack of
+  // crates reads as separate boards instead of one flat brown mass.
+  // The id is normalised because staged parts carry negative ids.
+  const WOOD_TONES = ['#a4713a', '#b08248', '#8f5f30'];
+  ctx.fillStyle = WOOD_TONES[((part.id % 3) + 3) % 3];
   ctx.fill();
   ctx.strokeStyle = '#6d4a22';
   ctx.lineWidth = 3;

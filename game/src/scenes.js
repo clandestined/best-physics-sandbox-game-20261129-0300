@@ -174,14 +174,21 @@ export function stageShot(name, seed = 1) {
     quake(world);
     // A shockwave ring at the tower base, where the quake hits first.
     spawnRing(world.engine, 600, WORLD.groundY - 10);
+    // A few warm ember sparks at the same base, so the quake reads hot:
+    // 2 gold + 2 hot coral motes, tiny against the frame, no cold neon.
+    // They spawn at t=0 and still read at the 0.35s capture (dust life
+    // decays 0.02/step, so ~0.58 remains after 21 steps).
+    spawnDust(world.engine, 600, WORLD.groundY - 10, 2, 2, '#ffe066');
+    spawnDust(world.engine, 600, WORLD.groundY - 10, 2, 2, '#ff7a4d');
     runWorld(world, 0.35);
     world.bestStars = { tower: 1 };
     syncStagedBuild(world);
     // 16:9 zoom tight on the tower: the full frame is ~75% empty sky
     // left and right, and the tower is a speck as a thumbnail. The rect
     // covers the tower + STAR LINE + the pale sun + the dusty base
-    // (x 150..1117, y 76..620), so the tower reads ~1.3x bigger.
-    return { world, view: { ghost: null, showGrid: false, zoom: { x: 150, y: 76, w: 967, h: 544 } } };
+    // (x 150..1117, y 104..648), so the tower reads ~1.3x bigger and the
+    // base sits ~28px above the bottom edge instead of hard on it.
+    return { world, view: { ghost: null, showGrid: false, zoom: { x: 150, y: 104, w: 967, h: 544 } } };
   }
   if (name === 'flight') {
     // A tower world is an empty ground: no yard props, so the cart we place
@@ -321,6 +328,10 @@ export function stageShot(name, seed = 1) {
       spawnDust(world.engine, bp.x, bp.y, 24, 3, '#d8c49a');
       spawnChips(world.engine, bp.x, bp.y, 10, '#a4713a');
       spawnRing(world.engine, bp.x, bp.y);
+      // Warm ember sparks at the same hit: 2 gold + 2 hot coral motes,
+      // so the impact reads hot without any cold neon.
+      spawnDust(world.engine, bp.x, bp.y, 2, 2, '#ffe066');
+      spawnDust(world.engine, bp.x, bp.y, 2, 2, '#ff7a4d');
     } else if (framesSinceHit >= 0) {
       framesSinceHit += 1;
       if (framesSinceHit >= 12) break;

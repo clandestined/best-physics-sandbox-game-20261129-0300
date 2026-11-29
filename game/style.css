@@ -248,8 +248,10 @@ html, body {
 #actions button.primary:hover { background: #7ddb8d; }
 #actions button:disabled { opacity: 0.45; cursor: default; }
 /* The speaker glyph renders dimmer than the other action icons: give it
-   the same bright tone as the other buttons' text. */
-#btn-sound { color: #e8e4d8; }
+   full white. T3 round 7 still called it dim at #e8e4d8, so this is the
+   brightest the CSS can make it; the glyph itself is a platform emoji,
+   which no colour value can brighten further. */
+#btn-sound { color: #ffffff; }
 
 /* ---- help overlay ---- */
 #help-overlay {
