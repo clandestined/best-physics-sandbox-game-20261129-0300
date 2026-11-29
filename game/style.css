@@ -16,7 +16,8 @@ html, body {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  min-height: 760px;
+  /* No min-height: the game must fit a 1280x720 viewport whole, bottom bar
+     included, or the bar is cut off in screenshots (it was 760px before). */
 }
 
 .hidden { display: none !important; }
@@ -72,10 +73,10 @@ html, body {
   width: 172px;
   flex-shrink: 0;
   background: #26233f;
-  padding: 10px 8px;
+  padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   overflow-y: auto;
 }
 
@@ -95,7 +96,7 @@ html, body {
   color: #f2ede0;
   border: 2px solid transparent;
   border-radius: 8px;
-  padding: 7px 8px;
+  padding: 4px 8px;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -136,7 +137,7 @@ html, body {
   color: #c9b8e8;
   line-height: 1.4;
   padding: 4px 2px;
-  min-height: 32px;
+  min-height: 28px;
 }
 
 #stress-legend { display: flex; flex-direction: column; gap: 4px; }

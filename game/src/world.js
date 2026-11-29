@@ -6,7 +6,8 @@ import { CHALLENGES, WORLD } from './config.js';
 import { makeRng } from './random.js';
 import { makeEngine, makeStaticBox, makeStaticCircle, spawnDust, stepEngine } from './physics.js';
 import {
-  makeAnchor, makeBall, makeBeam, makeCart, makeCrate, makeWreckingBall, makeWheel,
+  makeAnchor, makeBall, makeBeam, makeCart, makeCrate, makePlank, makeRope,
+  makeSpring, makeSteelBeam, makeWreckingBall, makeWheel,
   newPartId, resetPartIds,
 } from './parts.js';
 
@@ -43,6 +44,10 @@ export function makeWorld(challengeId, seed = 1) {
     message: '',
     messageTimer: 0,
     bestStars: loadBestStars(),
+    // Repair/Undo: the build as it stood before the last test, and whether
+    // the player has edited since that snapshot was taken.
+    buildSnapshot: null,
+    buildDirty: false,
   };
   buildTerrain(world);
   buildChallenge(world);
@@ -183,6 +188,7 @@ export function clearPlayerParts(world) {
   }
   world.parts = kept;
   world.partsUsed = 0;
+  world.buildDirty = true;
   if (world.cart) {
     // The cart is rebuilt fresh on clear, back at its start.
     const { cart } = world;
@@ -193,6 +199,171 @@ export function clearPlayerParts(world) {
       for (const c of wheel.constraints) engine.constraints = engine.constraints.filter((q) => q !== c);
     }
     world.cart = makeCart(engine, world.challengeId === 'yard' ? 120 : 300, 560);
+  }
+}
+
+/** Serialize one player part so a build can be snapshotted and restored.
+ * Positions are the particles' CURRENT positions, so a snapshot taken
+ * before a test restores the build exactly as the player left it. */
+function serializePart(part) {
+  if (part.kind === 'beam' || part.kind === 'steel' || part.kind === 'plank'
+    || part.kind === 'spring') {
+    const c = part.constraints[0];
+    if (!c) return null;
+    return {
+      kind: part.kind, material: part.material,
+      x1: c.a.x, y1: c.a.y, x2: c.b.x, y2: c.b.y,
+    };
+  }
+  if (part.kind === 'rope') {
+    const a = part.particles[0];
+    const b = part.particles[part.particles.length - 1];
+    if (!a || !b) return null;
+    return {
+      kind: 'rope', material: part.material,
+      x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+    };
+  }
+  if (part.kind === 'wheel') {
+    const hub = part.hub || part.particles[0];
+    return { kind: 'wheel', x: hub.x, y: hub.y, radius: part.radius, motor: !!part.motor };
+  }
+  if (part.kind === 'ball') {
+    const p = part.particles[0];
+    return { kind: 'ball', x: p.x, y: p.y, radius: part.radius };
+  }
+  if (part.kind === 'crate') {
+    let x = 0; let y = 0;
+    for (const p of part.particles) { x += p.x; y += p.y; }
+    const n = part.particles.length || 1;
+    return { kind: 'crate', x: x / n, y: y / n, size: part.size };
+  }
+  if (part.kind === 'anchor') {
+    const p = part.particles[0];
+    return { kind: 'anchor', x: p.x, y: p.y };
+  }
+  return null;
+}
+
+/** Rebuild one serialized player part, snapping beam ends to joints that
+ * are already there (the way the player built it). */
+function deserializePart(engine, world, s) {
+  let part = null;
+  if (s.kind === 'beam' || s.kind === 'steel' || s.kind === 'plank'
+    || s.kind === 'rope' || s.kind === 'spring') {
+    const snapA = nearestParticle(world, s.x1, s.y1, WORLD.snapRadius);
+    const snapB = nearestParticle(world, s.x2, s.y2, WORLD.snapRadius);
+    if (s.kind === 'beam') part = makeBeam(engine, s.x1, s.y1, s.x2, s.y2, s.material || 'wood', snapA, snapB);
+    else if (s.kind === 'steel') part = makeSteelBeam(engine, s.x1, s.y1, s.x2, s.y2, snapA, snapB);
+    else if (s.kind === 'plank') part = makePlank(engine, s.x1, s.y1, s.x2, s.y2, snapA, snapB);
+    else if (s.kind === 'rope') part = makeRope(engine, s.x1, s.y1, s.x2, s.y2, snapA, snapB);
+    else if (s.kind === 'spring') part = makeSpring(engine, s.x1, s.y1, s.x2, s.y2, snapA, snapB);
+  } else if (s.kind === 'wheel') {
+    part = makeWheel(engine, s.x, s.y, s.radius || 24, s.motor !== false);
+  } else if (s.kind === 'ball') {
+    part = makeBall(engine, s.x, s.y, s.radius || 16);
+  } else if (s.kind === 'crate') {
+    part = makeCrate(engine, s.x, s.y, s.size || 44);
+  } else if (s.kind === 'anchor') {
+    part = makeAnchor(engine, s.x, s.y);
+  }
+  return part;
+}
+
+/** The budget cost of a serialized part (anchors are free, the rest cost 1). */
+function snapshotCost(serialized) {
+  return serialized.kind === 'anchor' ? 0 : 1;
+}
+
+/** Snapshot the player's build as it stands, so Repair can put it back
+ * after a test. Only overwrites when the player has edited since the last
+ * snapshot: a snapshot taken after a collapse would restore the wreck. */
+export function snapshotBuild(world) {
+  if (world.buildSnapshot && !world.buildDirty) return world.buildSnapshot;
+  const snap = {
+    parts: [], partsUsed: world.partsUsed,
+    ballsLeft: world.ballsLeft, ballsUsed: world.ballsUsed,
+  };
+  for (const part of world.parts) {
+    if (part.id <= 0) continue;
+    const s = serializePart(part);
+    if (s) snap.parts.push(s);
+  }
+  world.buildSnapshot = snap;
+  world.buildDirty = false;
+  return snap;
+}
+
+/** Restore the snapshotted build: the player's parts as they stood before
+ * the test, the cart back at its start, demolition balls given back. */
+export function restoreBuild(world) {
+  const snap = world.buildSnapshot;
+  if (!snap) return false;
+  clearPlayerParts(world);
+  // Dropped wrecking balls are challenge parts (negative ids) that
+  // clearPlayerParts keeps: take them out and give the balls back.
+  const { engine } = world;
+  world.parts = world.parts.filter((part) => {
+    if (part.id <= -700) {
+      for (const p of part.particles) engine.particles = engine.particles.filter((q) => q !== p);
+      for (const c of part.constraints) engine.constraints = engine.constraints.filter((q) => q !== c);
+      return false;
+    }
+    return true;
+  });
+  world.ballsLeft = snap.ballsLeft;
+  world.ballsUsed = snap.ballsUsed;
+  for (const s of snap.parts) {
+    const part = deserializePart(engine, world, s);
+    if (part) world.parts.push(part);
+  }
+  world.partsUsed = snap.partsUsed;
+  world.mayhem = 0;
+  world.breaks = 0;
+  world.won = false;
+  world.winTimer = 0;
+  world.driving = false;
+  world.message = '';
+  world.messageTimer = 0;
+  world.buildDirty = false;
+  return true;
+}
+
+/** Undo the last part the player placed: rebuild the build without it
+ * (rebuilding re-joins the shared joints correctly). */
+export function undoLastPart(world) {
+  const current = [];
+  for (const part of world.parts) {
+    if (part.id <= 0) continue;
+    const s = serializePart(part);
+    if (s) current.push(s);
+  }
+  if (current.length === 0) return false;
+  current.pop();
+  clearPlayerParts(world);
+  for (const s of current) {
+    const part = deserializePart(world.engine, world, s);
+    if (part) world.parts.push(part);
+  }
+  world.partsUsed = current.reduce((sum, s) => sum + snapshotCost(s), 0);
+  world.buildDirty = true;
+  return true;
+}
+
+/** Spin a motor wheel the player placed: give its rim a tangential velocity
+ * so the wheel rolls on its own (a player-built vehicle can drive itself). */
+function spinMotorWheel(part) {
+  const hub = part.hub;
+  if (!hub || !part.rim) return;
+  const speed = 2.0;
+  for (const p of part.rim) {
+    const dx = p.x - hub.x;
+    const dy = p.y - hub.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const s = speed / len;
+    // Clockwise on screen (rolls right): tangent (-dy, dx).
+    p.px = p.x - (-dy * s);
+    p.py = p.y - (dx * s);
   }
 }
 
@@ -219,12 +390,16 @@ export function dropBoulder(world) {
   return ball;
 }
 
-/** Drop a wrecking ball from the crane in the demolition challenge. */
-export function dropWreckingBall(world) {
+/** Drop a wrecking ball from the crane in the demolition challenge. The
+ * crane hangs over the castle (x 880) and the ball is released left of it,
+ * so it swings down into the castle wall. `dropX` pins the release point
+ * (screenshot staging); without it the release is random. */
+export function dropWreckingBall(world, dropX) {
   if (world.ballsLeft <= 0) return null;
   world.ballsLeft -= 1;
-  const dropX = 620 + Math.random() * 120;
-  const { rope, ball } = makeWreckingBall(world.engine, 700, 90, dropX);
+  world.ballsUsed += 1;
+  const releaseX = dropX ?? 680 + Math.random() * 60;
+  const { rope, ball } = makeWreckingBall(world.engine, 880, 90, releaseX);
   rope.id = -700 - world.ballsLeft;
   ball.id = -710 - world.ballsLeft;
   world.parts.push(rope, ball);
@@ -265,6 +440,11 @@ export function stepWorld(world, dt, onBreak) {
         for (const p of wheel.particles) p.px -= 0.55;
       }
     }
+  }
+  // Motor wheels the player placed spin on their own, so a player-built
+  // vehicle can drive itself in the free yard.
+  for (const part of world.parts) {
+    if (part.kind === 'wheel' && part.motor) spinMotorWheel(part);
   }
   const breaks = stepEngine(engine, dt, WORLD.gravity, onBreak);
   world.breaks += breaks;

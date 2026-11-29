@@ -6,12 +6,13 @@ import { MATERIALS, WORLD } from './config.js';
 
 const trails = new Map();
 
-/** Stress colour: calm green through amber to breaking red. */
+/** Stress colour: calm green through amber to breaking red. Strain shows
+ * early (amber from 35% of breaking strain) so load reads before failure. */
 export function stressColor(strain, breakStrain, base) {
   const ratio = Math.min(1, Math.abs(strain) / Math.max(0.01, breakStrain));
-  if (ratio < 0.45) return base;
-  if (ratio < 0.75) return mixColor(base, '#e8a13a', (ratio - 0.45) / 0.3);
-  return mixColor('#e8a13a', '#d63c2a', (ratio - 0.75) / 0.25);
+  if (ratio < 0.35) return base;
+  if (ratio < 0.65) return mixColor(base, '#e8a13a', (ratio - 0.35) / 0.3);
+  return mixColor('#e8a13a', '#d63c2a', (ratio - 0.65) / 0.35);
 }
 
 function mixColor(a, b, t) {
@@ -45,24 +46,38 @@ export function drawScene(ctx, world, view) {
   ctx.restore();
 }
 
+/** One dusk sky per challenge, so the four screenshots do not share an
+ * identical backdrop: same dusk family, different sun and tint. */
+const SKIES = {
+  yard: { top: '#2c2a55', mid: '#6b4a7a', low: '#c96f4a', bot: '#e8a35c', sunX: 1020, sunY: 150, stars: 24, far: '#4a3a63', near: '#3a2f4e' },
+  bridge: { top: '#1f2a52', mid: '#4a6a8a', low: '#d98a4a', bot: '#f2b25c', sunX: 240, sunY: 130, stars: 12, far: '#3a4a63', near: '#2f3a4e' },
+  tower: { top: '#3a1f4d', mid: '#7a3a6e', low: '#c94a6e', bot: '#e86a5c', sunX: 1080, sunY: 110, stars: 30, far: '#4a2f52', near: '#3a2340' },
+  demo: { top: '#14122a', mid: '#3a2a55', low: '#8a4a5a', bot: '#c97a4a', sunX: 180, sunY: 180, stars: 40, far: '#2f2440', near: '#241c33' },
+};
+
+function skyFor(world) {
+  return SKIES[world.challengeId] || SKIES.yard;
+}
+
 function drawSky(ctx, world, width, height) {
+  const palette = skyFor(world);
   const sky = ctx.createLinearGradient(0, 0, 0, height);
-  sky.addColorStop(0, '#2c2a55');
-  sky.addColorStop(0.45, '#6b4a7a');
-  sky.addColorStop(0.75, '#c96f4a');
-  sky.addColorStop(1, '#e8a35c');
+  sky.addColorStop(0, palette.top);
+  sky.addColorStop(0.45, palette.mid);
+  sky.addColorStop(0.75, palette.low);
+  sky.addColorStop(1, palette.bot);
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, width, height);
   // Low sun.
-  const sun = ctx.createRadialGradient(1020, 150, 10, 1020, 150, 120);
+  const sun = ctx.createRadialGradient(palette.sunX, palette.sunY, 10, palette.sunX, palette.sunY, 120);
   sun.addColorStop(0, 'rgba(255, 226, 160, 0.95)');
   sun.addColorStop(0.4, 'rgba(255, 190, 110, 0.55)');
   sun.addColorStop(1, 'rgba(255, 190, 110, 0)');
   ctx.fillStyle = sun;
-  ctx.fillRect(880, 10, 280, 280);
+  ctx.fillRect(palette.sunX - 140, palette.sunY - 140, 280, 280);
   ctx.fillStyle = '#ffe2a0';
   ctx.beginPath();
-  ctx.arc(1020, 150, 34, 0, Math.PI * 2);
+  ctx.arc(palette.sunX, palette.sunY, 34, 0, Math.PI * 2);
   ctx.fill();
   // Drifting clouds.
   ctx.fillStyle = 'rgba(255, 220, 200, 0.20)';
@@ -76,7 +91,7 @@ function drawSky(ctx, world, width, height) {
   }
   // Early stars up high.
   ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
-  for (let i = 0; i < 24; i += 1) {
+  for (let i = 0; i < palette.stars; i += 1) {
     const sx = (i * 173 + 41) % width;
     const sy = (i * 97 + 13) % 130;
     ctx.fillRect(sx, sy, 2, 2);
@@ -84,8 +99,9 @@ function drawSky(ctx, world, width, height) {
 }
 
 function drawHills(ctx, world, width, height) {
+  const palette = skyFor(world);
   // Far hills.
-  ctx.fillStyle = '#4a3a63';
+  ctx.fillStyle = palette.far;
   ctx.beginPath();
   ctx.moveTo(0, 560);
   for (let x = 0; x <= width; x += 80) {
@@ -95,7 +111,7 @@ function drawHills(ctx, world, width, height) {
   ctx.lineTo(0, height);
   ctx.fill();
   // Near hills.
-  ctx.fillStyle = '#3a2f4e';
+  ctx.fillStyle = palette.near;
   ctx.beginPath();
   ctx.moveTo(0, 600);
   for (let x = 0; x <= width; x += 64) {
@@ -213,19 +229,19 @@ function drawChallengeMarks(ctx, world) {
     ctx.fillText('FINISH', x - 8, y + 22);
   }
   if (id === 'demo') {
-    // The crane the wrecking balls hang from.
+    // The crane the wrecking balls hang from, over the castle.
     ctx.strokeStyle = '#3a3f46';
     ctx.lineWidth = 8;
     ctx.beginPath();
-    ctx.moveTo(700, 90);
-    ctx.lineTo(700, 40);
-    ctx.lineTo(760, 40);
+    ctx.moveTo(880, 90);
+    ctx.lineTo(880, 40);
+    ctx.lineTo(940, 40);
     ctx.stroke();
     ctx.fillStyle = '#3a3f46';
-    ctx.fillRect(688, 84, 24, 12);
+    ctx.fillRect(868, 84, 24, 12);
     ctx.fillStyle = '#e8e4d8';
     ctx.font = 'bold 13px system-ui, sans-serif';
-    ctx.fillText(`WRECKING BALLS: ${'●'.repeat(world.ballsLeft)}${'○'.repeat(Math.max(0, 3 - world.ballsLeft))}`, 620, 26);
+    ctx.fillText(`WRECKING BALLS: ${'●'.repeat(world.ballsLeft)}${'○'.repeat(Math.max(0, 3 - world.ballsLeft))}`, 905, 120);
   }
 }
 
@@ -296,17 +312,15 @@ function drawBeam(ctx, part) {
   ctx.lineTo(c.b.x + nx * w * 0.18, c.b.y + ny * w * 0.18);
   ctx.stroke();
   ctx.globalAlpha = 1;
-  if (part.kind === 'steel') {
-    // Rivets at both ends.
-    ctx.fillStyle = material.dark;
-    ctx.beginPath();
-    ctx.arc(c.a.x, c.a.y, 2.5, 0, Math.PI * 2);
-    ctx.arc(c.b.x, c.b.y, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  // Rivets at both ends, on every beam: joints read as bolted, built work.
+  ctx.fillStyle = material.dark;
+  ctx.beginPath();
+  ctx.arc(c.a.x, c.a.y, 2.5, 0, Math.PI * 2);
+  ctx.arc(c.b.x, c.b.y, 2.5, 0, Math.PI * 2);
+  ctx.fill();
   // Near breaking: a hot glow.
   const ratio = Math.abs(c.strain) / Math.max(0.01, c.breakStrain);
-  if (ratio > 0.75) {
+  if (ratio > 0.6) {
     ctx.strokeStyle = `rgba(214, 60, 42, ${0.25 + ratio * 0.4})`;
     ctx.lineWidth = w + 6;
     ctx.beginPath();

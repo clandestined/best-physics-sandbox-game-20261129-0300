@@ -3,7 +3,7 @@
 // and a ghost preview so placement feels precise.
 
 import { TOOLS, WORLD } from './config.js';
-import { budgetLeft, clearPlayerParts, dropBoulder, dropWreckingBall, nearestParticle, partAt, quake } from './world.js';
+import { budgetLeft, clearPlayerParts, dropBoulder, dropWreckingBall, nearestParticle, partAt, quake, restoreBuild, snapshotBuild, undoLastPart } from './world.js';
 import { makeAnchor, makeBall, makeBeam, makeCrate, makePlank, makeRope, makeSpring, makeSteelBeam, makeWheel } from './parts.js';
 import { removePart } from './physics.js';
 import { ensureAudio, playClink, playPlace, playRumble, playSnap, toggleMute } from './audio.js';
@@ -44,7 +44,9 @@ export function placeAt(world, input, x, y) {
   const engine = world.engine;
   switch (input.tool) {
     case 'wheel':
-      part = makeWheel(engine, px, py, 24, false);
+      // Motor wheels: a player-placed wheel spins on its own, so the player
+      // can build a vehicle that drives itself in the free yard.
+      part = makeWheel(engine, px, py, 24, true);
       break;
     case 'ball':
       part = makeBall(engine, px, py, 16);
@@ -60,6 +62,7 @@ export function placeAt(world, input, x, y) {
   }
   world.parts.push(part);
   world.partsUsed += tool.cost;
+  world.buildDirty = true;
   playPlace();
   return part;
 }
@@ -96,6 +99,7 @@ export function finishDrag(world, input, x, y) {
   if (!part) return null;
   world.parts.push(part);
   world.partsUsed += tool.cost;
+  world.buildDirty = true;
   playPlace();
   return part;
 }
@@ -148,6 +152,7 @@ export function bindInput(canvas, state, ui) {
         removePart(world.engine, part.id);
         world.parts = world.parts.filter((p) => p !== part);
         world.partsUsed = Math.max(0, world.partsUsed - 1);
+        world.buildDirty = true;
         playSnap();
       }
       return;
@@ -210,15 +215,22 @@ export function bindInput(canvas, state, ui) {
       clearPlayerParts(world);
       ui.refresh();
     } else if (key === 'q') {
+      snapshotBuild(world);
       quake(world);
       playRumble();
     } else if (key === 'b') {
+      snapshotBuild(world);
       if (world.challengeId === 'demo') dropWreckingBall(world);
       else dropBoulder(world);
       playClink();
     } else if (key === 'm') {
       ui.setMuted(toggleMute());
+    } else if (key === 'u') {
+      if (undoLastPart(world)) ui.refresh();
+    } else if (key === 'r') {
+      if (restoreBuild(world)) ui.refresh();
     } else if (key === 'enter' && world.challengeId === 'bridge') {
+      snapshotBuild(world);
       world.driving = true;
       ui.setDriving(true);
     }

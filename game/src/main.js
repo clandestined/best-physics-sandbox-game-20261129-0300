@@ -3,7 +3,7 @@
 // scenes when the page is opened with ?shot=.
 
 import { TOOLS } from './config.js';
-import { makeWorld, stepWorld, budgetLeft, clearPlayerParts, dropBoulder, dropWreckingBall, quake } from './world.js';
+import { makeWorld, stepWorld, budgetLeft, clearPlayerParts, dropBoulder, dropWreckingBall, quake, restoreBuild, snapshotBuild, undoLastPart } from './world.js';
 import { drawScene } from './render.js';
 import { bindInput, makeInput } from './input.js';
 import { ensureAudio, isMuted, playCreak, playRumble, playSnap, playThud, playWin, toggleMute } from './audio.js';
@@ -77,6 +77,10 @@ function updateHud() {
   goButton.classList.toggle('hidden', world.challengeId !== 'bridge');
   const ballButton = document.getElementById('btn-ball');
   ballButton.classList.toggle('hidden', world.challengeId !== 'demo');
+  const repairButton = document.getElementById('btn-repair');
+  repairButton.disabled = !world.buildSnapshot;
+  const undoButton = document.getElementById('btn-undo');
+  undoButton.disabled = !world.parts.some((part) => part.id > 0);
   if (world.challengeId === 'demo') {
     ballButton.textContent = `💣 Drop wrecking ball (${world.ballsLeft} left)`;
     ballButton.disabled = world.ballsLeft <= 0;
@@ -122,26 +126,38 @@ function bindChrome() {
   });
   document.getElementById('btn-go').addEventListener('click', () => {
     ensureAudio();
+    snapshotBuild(state.world);
     state.world.driving = true;
     ui.setDriving(true);
   });
   document.getElementById('btn-ball').addEventListener('click', () => {
     ensureAudio();
+    snapshotBuild(state.world);
     dropWreckingBall(state.world);
   });
   document.getElementById('btn-quake').addEventListener('click', () => {
     ensureAudio();
+    snapshotBuild(state.world);
     quake(state.world);
     playRumble();
   });
   document.getElementById('btn-boulder').addEventListener('click', () => {
     ensureAudio();
+    snapshotBuild(state.world);
     dropBoulder(state.world);
     playThud(0.7);
   });
   document.getElementById('btn-clear').addEventListener('click', () => {
     clearPlayerParts(state.world);
     updateHud();
+  });
+  document.getElementById('btn-repair').addEventListener('click', () => {
+    ensureAudio();
+    if (restoreBuild(state.world)) updateHud();
+  });
+  document.getElementById('btn-undo').addEventListener('click', () => {
+    ensureAudio();
+    if (undoLastPart(state.world)) updateHud();
   });
   document.getElementById('btn-pause').addEventListener('click', () => {
     state.world.paused = !state.world.paused;
@@ -206,6 +222,11 @@ function boot() {
     state.input.tool = shotName === 'build' ? 'beam' : state.input.tool;
     drawScene(ctx, state.world, { ghost: state.input.ghost, showGrid: state.input.showGrid });
     ui.selectTool(state.input.tool);
+    // The staged world's challenge tab is the active one: the HTML default
+    // is always Gap Bridge, which was wrong in the tower and yard shots.
+    document.querySelectorAll('[data-challenge]').forEach((tab) => {
+      tab.classList.toggle('active', tab.dataset.challenge === state.world.challengeId);
+    });
     updateHud();
     document.title = 'shot-ready';
     return;
