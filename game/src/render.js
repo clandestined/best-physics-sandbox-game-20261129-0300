@@ -1,0 +1,597 @@
+// Tumbleyard — the renderer. One job: draw the world on canvas so it reads as
+// a place, not a diagram: dusk sky, hills, textured materials, stress colour
+// that shows force, dust and shake when things break.
+
+import { MATERIALS, WORLD } from './config.js';
+
+const trails = new Map();
+
+/** Stress colour: calm green through amber to breaking red. */
+export function stressColor(strain, breakStrain, base) {
+  const ratio = Math.min(1, Math.abs(strain) / Math.max(0.01, breakStrain));
+  if (ratio < 0.45) return base;
+  if (ratio < 0.75) return mixColor(base, '#e8a13a', (ratio - 0.45) / 0.3);
+  return mixColor('#e8a13a', '#d63c2a', (ratio - 0.75) / 0.25);
+}
+
+function mixColor(a, b, t) {
+  const pa = parseInt(a.slice(1), 16);
+  const pb = parseInt(b.slice(1), 16);
+  const r = Math.round(((pa >> 16) & 255) + (((pb >> 16) & 255) - ((pa >> 16) & 255)) * t);
+  const g = Math.round(((pa >> 8) & 255) + (((pb >> 8) & 255) - ((pa >> 8) & 255)) * t);
+  const bl = Math.round((pa & 255) + ((pb & 255) - (pa & 255)) * t);
+  return `rgb(${r},${g},${bl})`;
+}
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+/** The whole frame: sky, hills, terrain, parts, dust, ghost preview. */
+export function drawScene(ctx, world, view) {
+  const { width, height } = WORLD;
+  ctx.save();
+  if (world.engine.shake > 0.3) {
+    ctx.translate((Math.random() - 0.5) * world.engine.shake, (Math.random() - 0.5) * world.engine.shake);
+  }
+  drawSky(ctx, world, width, height);
+  drawHills(ctx, world, width, height);
+  drawTerrain(ctx, world);
+  drawChallengeMarks(ctx, world);
+  drawParts(ctx, world);
+  drawDust(ctx, world);
+  if (view.showGrid) drawGrid(ctx, world);
+  if (view.ghost) drawGhost(ctx, view.ghost);
+  ctx.restore();
+}
+
+function drawSky(ctx, world, width, height) {
+  const sky = ctx.createLinearGradient(0, 0, 0, height);
+  sky.addColorStop(0, '#2c2a55');
+  sky.addColorStop(0.45, '#6b4a7a');
+  sky.addColorStop(0.75, '#c96f4a');
+  sky.addColorStop(1, '#e8a35c');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, width, height);
+  // Low sun.
+  const sun = ctx.createRadialGradient(1020, 150, 10, 1020, 150, 120);
+  sun.addColorStop(0, 'rgba(255, 226, 160, 0.95)');
+  sun.addColorStop(0.4, 'rgba(255, 190, 110, 0.55)');
+  sun.addColorStop(1, 'rgba(255, 190, 110, 0)');
+  ctx.fillStyle = sun;
+  ctx.fillRect(880, 10, 280, 280);
+  ctx.fillStyle = '#ffe2a0';
+  ctx.beginPath();
+  ctx.arc(1020, 150, 34, 0, Math.PI * 2);
+  ctx.fill();
+  // Drifting clouds.
+  ctx.fillStyle = 'rgba(255, 220, 200, 0.20)';
+  for (let i = 0; i < 5; i += 1) {
+    const cx = ((i * 290 + world.time * 6) % 1500) - 120;
+    const cy = 70 + i * 34;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 70, 16, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 40, cy + 6, 50, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Early stars up high.
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+  for (let i = 0; i < 24; i += 1) {
+    const sx = (i * 173 + 41) % width;
+    const sy = (i * 97 + 13) % 130;
+    ctx.fillRect(sx, sy, 2, 2);
+  }
+}
+
+function drawHills(ctx, world, width, height) {
+  // Far hills.
+  ctx.fillStyle = '#4a3a63';
+  ctx.beginPath();
+  ctx.moveTo(0, 560);
+  for (let x = 0; x <= width; x += 80) {
+    ctx.lineTo(x, 520 + Math.sin(x * 0.006 + 1.2) * 46);
+  }
+  ctx.lineTo(width, height);
+  ctx.lineTo(0, height);
+  ctx.fill();
+  // Near hills.
+  ctx.fillStyle = '#3a2f4e';
+  ctx.beginPath();
+  ctx.moveTo(0, 600);
+  for (let x = 0; x <= width; x += 64) {
+    ctx.lineTo(x, 585 + Math.sin(x * 0.009 + 4.0) * 26);
+  }
+  ctx.lineTo(width, height);
+  ctx.lineTo(0, height);
+  ctx.fill();
+}
+
+function drawTerrain(ctx, world) {
+  const id = world.challengeId;
+  ctx.fillStyle = '#5d4630';
+  if (id === 'bridge') {
+    // Left cliff and right cliff, chasm between.
+    drawCliff(ctx, -40, 470, WORLD.groundY);
+    drawCliff(ctx, 720, 600, WORLD.groundY);
+    // Chasm floor far below.
+    ctx.fillStyle = '#241a12';
+    ctx.fillRect(430, 700, 290, 20);
+    ctx.fillStyle = '#3a2a1c';
+    ctx.fillRect(430, 700, 290, 4);
+  } else if (id === 'demo') {
+    ctx.fillStyle = '#5d4630';
+    ctx.fillRect(-40, WORLD.groundY, 1360, 100);
+    drawGrass(ctx, -40, WORLD.groundY, 1360);
+    // The castle hill.
+    ctx.fillStyle = '#6b5138';
+    ctx.beginPath();
+    ctx.ellipse(880, WORLD.groundY + 8, 130, 46, 0, Math.PI, 0);
+    ctx.fill();
+  } else {
+    ctx.fillRect(-40, WORLD.groundY, 1360, 100);
+    drawGrass(ctx, -40, WORLD.groundY, 1360);
+  }
+}
+
+function drawCliff(ctx, x, w, top) {
+  ctx.fillStyle = '#6b5138';
+  ctx.fillRect(x, top, w, 720 - top);
+  ctx.fillStyle = '#7d6244';
+  ctx.fillRect(x, top, w, 10);
+  // Rock strata.
+  ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 4; i += 1) {
+    const y = top + 26 + i * 22;
+    ctx.beginPath();
+    ctx.moveTo(x + 6, y);
+    ctx.lineTo(x + w - 6, y + (i % 2 === 0 ? 4 : -4));
+    ctx.stroke();
+  }
+  drawGrass(ctx, x, top, w);
+}
+
+function drawGrass(ctx, x, top, w) {
+  ctx.fillStyle = '#5e8a4a';
+  ctx.fillRect(x, top - 4, w, 10);
+  ctx.fillStyle = '#6fa055';
+  for (let gx = x + 8; gx < x + w - 8; gx += 18) {
+    ctx.beginPath();
+    ctx.moveTo(gx, top - 4);
+    ctx.lineTo(gx + 4, top - 12);
+    ctx.lineTo(gx + 8, top - 4);
+    ctx.fill();
+  }
+  // Dirt speckles.
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  for (let i = 0; i < 40; i += 1) {
+    const sx = (i * 137) % 1280;
+    const sy = WORLD.groundY + 18 + ((i * 61) % 60);
+    ctx.fillRect(sx, sy, 3, 2);
+  }
+}
+
+function drawChallengeMarks(ctx, world) {
+  const id = world.challengeId;
+  if (id === 'tower') {
+    // The star line the tower must reach.
+    const y = world.challenge.starLineY;
+    ctx.save();
+    ctx.strokeStyle = '#ffe066';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([14, 10]);
+    ctx.globalAlpha = 0.85 + Math.sin(world.time * 3) * 0.15;
+    ctx.beginPath();
+    ctx.moveTo(60, y);
+    ctx.lineTo(1220, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ffe066';
+    ctx.font = 'bold 15px system-ui, sans-serif';
+    ctx.fillText('★ STAR LINE — build above here ★', 480, y - 12);
+    ctx.restore();
+  }
+  if (id === 'bridge' && world.flag) {
+    // The finish flag on the far cliff.
+    const { x, y } = world.flag;
+    ctx.strokeStyle = '#e8e4d8';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y - 64);
+    ctx.stroke();
+    const wave = Math.sin(world.time * 4) * 4;
+    ctx.fillStyle = world.won ? '#58c96b' : '#ff5d47';
+    ctx.beginPath();
+    ctx.moveTo(x, y - 64);
+    ctx.lineTo(x + 44, y - 52 + wave);
+    ctx.lineTo(x, y - 40);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#e8e4d8';
+    ctx.font = 'bold 14px system-ui, sans-serif';
+    ctx.fillText('FINISH', x - 8, y + 22);
+  }
+  if (id === 'demo') {
+    // The crane the wrecking balls hang from.
+    ctx.strokeStyle = '#3a3f46';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(700, 90);
+    ctx.lineTo(700, 40);
+    ctx.lineTo(760, 40);
+    ctx.stroke();
+    ctx.fillStyle = '#3a3f46';
+    ctx.fillRect(688, 84, 24, 12);
+    ctx.fillStyle = '#e8e4d8';
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.fillText(`WRECKING BALLS: ${'●'.repeat(world.ballsLeft)}${'○'.repeat(Math.max(0, 3 - world.ballsLeft))}`, 620, 26);
+  }
+}
+
+function drawParts(ctx, world) {
+  for (const part of world.parts) {
+    if (part.kind === 'cart') continue;
+    drawPart(ctx, world, part);
+  }
+  if (world.cart) drawCart(ctx, world, world.cart);
+}
+
+function drawPart(ctx, world, part) {
+  switch (part.kind) {
+    case 'beam':
+    case 'steel':
+    case 'plank':
+      drawBeam(ctx, part);
+      break;
+    case 'rope':
+      drawRope(ctx, part);
+      break;
+    case 'spring':
+      drawSpring(ctx, part);
+      break;
+    case 'ball':
+    case 'wreck':
+      drawBall(ctx, world, part);
+      break;
+    case 'crate':
+      drawCrate(ctx, part);
+      break;
+    case 'wheel':
+      drawWheel(ctx, part);
+      break;
+    case 'anchor':
+      drawAnchor(ctx, part);
+      break;
+    default:
+      break;
+  }
+}
+
+function drawBeam(ctx, part) {
+  const c = part.constraints[0];
+  if (!c || c.broken) return;
+  const material = MATERIALS[part.material];
+  const color = stressColor(c.strain, c.breakStrain, material.color);
+  const w = part.width || 7;
+  const dx = c.b.x - c.a.x;
+  const dy = c.b.y - c.a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = w;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(c.a.x, c.a.y);
+  ctx.lineTo(c.b.x, c.b.y);
+  ctx.stroke();
+  // Wood grain / steel edge: a lighter line along the beam.
+  ctx.strokeStyle = material.light;
+  ctx.globalAlpha = 0.55;
+  ctx.lineWidth = Math.max(1.5, w * 0.28);
+  ctx.beginPath();
+  ctx.moveTo(c.a.x + nx * w * 0.18, c.a.y + ny * w * 0.18);
+  ctx.lineTo(c.b.x + nx * w * 0.18, c.b.y + ny * w * 0.18);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  if (part.kind === 'steel') {
+    // Rivets at both ends.
+    ctx.fillStyle = material.dark;
+    ctx.beginPath();
+    ctx.arc(c.a.x, c.a.y, 2.5, 0, Math.PI * 2);
+    ctx.arc(c.b.x, c.b.y, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Near breaking: a hot glow.
+  const ratio = Math.abs(c.strain) / Math.max(0.01, c.breakStrain);
+  if (ratio > 0.75) {
+    ctx.strokeStyle = `rgba(214, 60, 42, ${0.25 + ratio * 0.4})`;
+    ctx.lineWidth = w + 6;
+    ctx.beginPath();
+    ctx.moveTo(c.a.x, c.a.y);
+    ctx.lineTo(c.b.x, c.b.y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawRope(ctx, part) {
+  const material = MATERIALS.rope;
+  ctx.save();
+  ctx.strokeStyle = material.color;
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  let started = false;
+  for (const c of part.constraints) {
+    if (c.broken) continue;
+    if (!started) {
+      ctx.moveTo(c.a.x, c.a.y);
+      started = true;
+    }
+    ctx.lineTo(c.b.x, c.b.y);
+  }
+  ctx.stroke();
+  ctx.strokeStyle = material.dark;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawSpring(ctx, part) {
+  const c = part.constraints[0];
+  if (!c || c.broken) return;
+  const coils = 7;
+  const dx = c.b.x - c.a.x;
+  const dy = c.b.y - c.a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  ctx.save();
+  ctx.strokeStyle = MATERIALS.spring.color;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(c.a.x, c.a.y);
+  for (let i = 1; i < coils; i += 1) {
+    const t = i / coils;
+    const side = i % 2 === 0 ? 1 : -1;
+    ctx.lineTo(c.a.x + dx * t + nx * 7 * side, c.a.y + dy * t + ny * 7 * side);
+  }
+  ctx.lineTo(c.b.x, c.b.y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawBall(ctx, world, part) {
+  const p = part.particles[0];
+  if (!p) return;
+  recordTrail(part.id, p.x, p.y);
+  drawTrail(ctx, part.id, part.kind === 'wreck' ? '#9aa4b2' : '#ff8a5c');
+  const r = part.radius;
+  const grad = ctx.createRadialGradient(p.x - r * 0.3, p.y - r * 0.35, r * 0.1, p.x, p.y, r);
+  if (part.kind === 'wreck') {
+    grad.addColorStop(0, '#8b98a8');
+    grad.addColorStop(0.6, '#5a6675');
+    grad.addColorStop(1, '#333b46');
+  } else {
+    grad.addColorStop(0, '#ffb37a');
+    grad.addColorStop(0.6, '#ff7a4d');
+    grad.addColorStop(1, '#c94a22');
+  }
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  if (part.kind === 'wreck') {
+    // Chain link where the rope meets the ball.
+    ctx.fillStyle = '#c7cdd6';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y - r + 2, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawCrate(ctx, part) {
+  const pts = part.particles;
+  if (pts.length < 4) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < 4; i += 1) ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.closePath();
+  ctx.fillStyle = '#a4713a';
+  ctx.fill();
+  ctx.strokeStyle = '#6d4a22';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  // Cross planks.
+  ctx.strokeStyle = '#8a5c2c';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  ctx.lineTo(pts[2].x, pts[2].y);
+  ctx.moveTo(pts[1].x, pts[1].y);
+  ctx.lineTo(pts[3].x, pts[3].y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawWheel(ctx, part) {
+  const hub = part.hub || part.particles[0];
+  const rim = part.rim || part.particles.slice(1);
+  if (!hub) return;
+  ctx.save();
+  ctx.fillStyle = '#2c2f35';
+  ctx.beginPath();
+  ctx.arc(hub.x, hub.y, part.radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#17191d';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  // Spokes.
+  ctx.strokeStyle = '#8b939f';
+  ctx.lineWidth = 3;
+  for (const r of rim) {
+    ctx.beginPath();
+    ctx.moveTo(hub.x, hub.y);
+    ctx.lineTo(r.x, r.y);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#c7cdd6';
+  ctx.beginPath();
+  ctx.arc(hub.x, hub.y, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawAnchor(ctx, part) {
+  const p = part.particles[0];
+  if (!p) return;
+  ctx.save();
+  ctx.fillStyle = '#e8e4d8';
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#3a3f46';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.fillStyle = '#3a3f46';
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawCart(ctx, world, cart) {
+  const a = cart.particles[0];
+  const b = cart.particles[1];
+  if (!a || !b) return;
+  recordTrail(cart.id, (a.x + b.x) / 2, (a.y + b.y) / 2);
+  drawTrail(ctx, cart.id, '#ffd166');
+  for (const wheel of cart.wheels) drawWheel(ctx, wheel);
+  // Chassis: a wooden bed with a little flag.
+  ctx.save();
+  ctx.strokeStyle = '#b07a3f';
+  ctx.lineWidth = 9;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(a.x, a.y);
+  ctx.lineTo(b.x, b.y);
+  ctx.stroke();
+  ctx.strokeStyle = '#d9a55e';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(a.x, a.y - 2);
+  ctx.lineTo(b.x, b.y - 2);
+  ctx.stroke();
+  const mx = (a.x + b.x) / 2;
+  const my = (a.y + b.y) / 2;
+  ctx.strokeStyle = '#e8e4d8';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(mx, my - 4);
+  ctx.lineTo(mx, my - 30);
+  ctx.stroke();
+  ctx.fillStyle = '#ff5d47';
+  ctx.beginPath();
+  ctx.moveTo(mx, my - 30);
+  ctx.lineTo(mx + 18, my - 24);
+  ctx.lineTo(mx, my - 18);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function recordTrail(id, x, y) {
+  let trail = trails.get(id);
+  if (!trail) {
+    trail = [];
+    trails.set(id, trail);
+  }
+  const last = trail[trail.length - 1];
+  if (last && Math.hypot(last.x - x, last.y - y) < 6) return;
+  trail.push({ x, y });
+  if (trail.length > 14) trail.shift();
+}
+
+function drawTrail(ctx, id, color) {
+  const trail = trails.get(id);
+  if (!trail || trail.length < 3) return;
+  ctx.save();
+  for (let i = 1; i < trail.length; i += 1) {
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = (i / trail.length) * 0.25;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(trail[i - 1].x, trail[i - 1].y);
+    ctx.lineTo(trail[i].x, trail[i].y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawDust(ctx, world) {
+  for (const d of world.engine.dust) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, d.life) * 0.7;
+    ctx.fillStyle = d.color;
+    ctx.beginPath();
+    ctx.arc(d.x, d.y, d.size, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawGrid(ctx, world) {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+  ctx.lineWidth = 1;
+  const step = WORLD.gridSize * 2;
+  for (let x = 0; x <= WORLD.width; x += step) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, WORLD.height);
+    ctx.stroke();
+  }
+  for (let y = 0; y <= WORLD.height; y += step) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(WORLD.width, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** The drag ghost: the beam about to be placed, with its length. */
+function drawGhost(ctx, ghost) {
+  ctx.save();
+  const valid = ghost.valid;
+  ctx.strokeStyle = valid ? 'rgba(255, 224, 102, 0.9)' : 'rgba(255, 93, 71, 0.9)';
+  ctx.lineWidth = ghost.width || 7;
+  ctx.lineCap = 'round';
+  ctx.setLineDash([10, 8]);
+  ctx.beginPath();
+  ctx.moveTo(ghost.x1, ghost.y1);
+  ctx.lineTo(ghost.x2, ghost.y2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Snap points.
+  ctx.fillStyle = '#ffe066';
+  for (const [x, y] of [[ghost.x1, ghost.y1], [ghost.x2, ghost.y2]]) {
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const len = Math.round(Math.hypot(ghost.x2 - ghost.x1, ghost.y2 - ghost.y1));
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.fillText(`${len}px${valid ? '' : ' — too long'}`, (ghost.x1 + ghost.x2) / 2 + 10, (ghost.y1 + ghost.y2) / 2 - 10);
+  ctx.restore();
+}
+
+export { lerp };
