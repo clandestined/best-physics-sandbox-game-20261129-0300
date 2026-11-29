@@ -12,7 +12,7 @@ import { CHALLENGES, WORLD } from './config.js';
 import { recordTrail } from './render.js';
 import { dropWreckingBall, makeWorld, quake, snapshotBuild, stepWorld } from './world.js';
 import { makeAnchor, makeBall, makeBeam, makeCart, makeCrate, makeSpring, makeSteelBeam } from './parts.js';
-import { spawnDust, spawnRing } from './physics.js';
+import { spawnChips, spawnDust, spawnRing } from './physics.js';
 
 const STEP = 1 / 60;
 
@@ -295,53 +295,44 @@ export function stageShot(name, seed = 1) {
   world.message = 'Drop a wrecking ball from the crane. Three balls, one castle.';
   world.messageTimer = 6;
   const wreckBall = dropWreckingBall(world, 700);
-  // Two steel X-braces across the castle face, pinned to crate corners:
-  // they are the proof the STRESS legend is real. They read red at the
-  // hit (strain held at 0.8 of breaking for the render: this engine's
-  // solver corrects a beam's stretch within one iteration, so a staged
-  // stressed brace cannot hold its strain through the steps — the value
-  // is set at capture, the beams themselves are real and in the world).
-  const castleCrate = (id) => world.parts.find((p) => p.id === id);
-  const braceA = makeSteelBeam(world.engine, 777, 572, 956, 420,
-    castleCrate(-400).particles[3], castleCrate(-422).particles[1]);
-  const braceB = makeSteelBeam(world.engine, 983, 572, 804, 420,
-    castleCrate(-403).particles[2], castleCrate(-420).particles[0]);
-  world.parts.push(braceA, braceB);
-  const braceConstraints = [braceA.constraints[0], braceB.constraints[0]];
-  // Step until the ball first reaches the castle face, then a touch
+  // Step until the castle first gives way (its top drops), then a touch
   // more so the ball is inside the castle and debris is in the air.
-  // Contact (ball x >= 770) is the trigger, not the collapse: with the
-  // braces stiffening the face the ball bounces on its first swing and
-  // the old top-drop/mayhem trigger sometimes never fired in 600 steps
-  // (RNG wind), leaving a calm frame with no dust. Contact fires in
-  // every run; mayhem > 200 stays as a fallback.
+  // The top-drop trigger fires only ~7/10 runs (wind chaos: the top row
+  // sometimes stays up while the midsection is already scattered, drop
+  // 57-60px). Mayhem is the honest backup: it is already 200+ when the
+  // castle first comes apart, so the capture fires in every run — and
+  // the frame is mid-collapse (Mayhem 200+), not the moment of impact.
+  // The fix-r5 steel X-braces are gone: the giant red X read as a
+  // CANCEL/WRONG icon in thumbnails, not as bracing, and the staged
+  // 0.8x brace strain was faked for the render. The castle stands on
+  // its own crates now, as in db337ca.
+  const startTop = world.castleStartTop;
   let framesSinceHit = -1;
   for (let i = 0; i < 600; i += 1) {
     stepWorld(world, STEP, null);
     const bp = wreckBall.particles[0];
     recordTrail(wreckBall.id, bp.x, bp.y);
-    if (framesSinceHit < 0 && (bp.x >= 770 || world.mayhem > 200)) {
+    if (framesSinceHit < 0 && (world.castleTop > startTop + 60 || world.mayhem > 200)) {
       framesSinceHit = 0;
-      // Impact dust at the ball-crate contact point, so the hit reads as
-      // a hit instead of a gentle touch: the burst is 12 frames old at
-      // capture (life ~0.76), still clearly visible. A shockwave ring
-      // marks the same instant.
+      // Impact dust + wood chips at the ball-crate contact point, so the
+      // hit reads as a hit instead of a gentle touch: the burst is 12
+      // frames old at capture (life ~0.76), still clearly visible.
+      // A shockwave ring marks the same instant.
       spawnDust(world.engine, bp.x, bp.y, 24, 3, '#d8c49a');
+      spawnChips(world.engine, bp.x, bp.y, 10, '#a4713a');
       spawnRing(world.engine, bp.x, bp.y);
     } else if (framesSinceHit >= 0) {
       framesSinceHit += 1;
-      if (framesSinceHit >= 12) {
-        // Hold the braces red for the render (see above).
-        for (const c of braceConstraints) { if (!c.broken) c.strain = c.breakStrain * 0.8; }
-        break;
-      }
+      if (framesSinceHit >= 12) break;
     }
   }
   world.partsUsed = world.parts.filter((p) => p.id > 0).length;
   world.bestStars = { demo: 2 };
   // Zoom to the ball and the castle: the full frame is >55% empty sky on
   // the left, and the ball is a speck at 1x. The rect is 16:9
-  // (700x394) with its top at y=190, so the crane bracket (y 194-206)
-  // reads at the top edge: crane -> amber rope -> ball -> castle.
-  return { world, view: { ghost: null, showGrid: false, zoom: { x: 560, y: 190, w: 700, h: 394 } } };
+  // (800x450): it plants the whole castle mound (x 745..1015, base
+  // y 620) in frame with ground to spare below it, and the castle top
+  // (y ~318) with headroom for flying crates. The crane pivot (y 90)
+  // stays out of frame — the cable enters from the top edge, as before.
+  return { world, view: { ghost: null, showGrid: false, zoom: { x: 520, y: 200, w: 800, h: 450 } } };
 }

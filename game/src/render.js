@@ -132,31 +132,32 @@ function drawHills(ctx, world, width, height) {
   // Distant Tumbleyard silhouettes on the far horizon: a thin crane and a
   // couple of spindly trees, in the far-hill colour so they read as far
   // away, not as foreground props. Their bases sit on the far hill line.
+  // The crane stands at x=240, far left and clear of the castle (x 745+)
+  // so it never competes with the demolition crane at x=880.
   const hillTopAt = (x) => 520 + Math.sin(x * palette.hillFar[1] + 1.2) * palette.hillFar[0];
   ctx.strokeStyle = palette.far;
   ctx.fillStyle = palette.far;
-  const craneY = hillTopAt(620);
+  const craneY = hillTopAt(240);
   ctx.lineWidth = 4;
   ctx.beginPath();
-  ctx.moveTo(620, craneY);
-  ctx.lineTo(620, craneY - 64);
-  ctx.moveTo(620, craneY - 64);
-  ctx.lineTo(688, craneY - 58);
-  ctx.moveTo(620, craneY - 64);
-  ctx.lineTo(588, craneY - 60);
+  ctx.moveTo(240, craneY);
+  ctx.lineTo(240, craneY - 64);
+  ctx.moveTo(240, craneY - 64);
+  ctx.lineTo(308, craneY - 58);
+  ctx.moveTo(240, craneY - 64);
+  ctx.lineTo(208, craneY - 60);
   ctx.stroke();
   for (const tx of [180, 1030]) {
     const ty = hillTopAt(tx);
+    // A round canopy on a trunk: the old triangle read as an arrowhead
+    // pointing up, not as a tree.
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(tx, ty);
-    ctx.lineTo(tx, ty - 34);
+    ctx.lineTo(tx, ty - 30);
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(tx - 9, ty - 30);
-    ctx.lineTo(tx, ty - 46);
-    ctx.lineTo(tx + 9, ty - 30);
-    ctx.closePath();
+    ctx.arc(tx, ty - 40, 11, 0, Math.PI * 2);
     ctx.fill();
   }
   // Near hills.
@@ -352,17 +353,17 @@ function drawChallengeMarks(ctx, world) {
   }
   if (id === 'demo') {
     // The crane the wrecking balls hang from, over the castle. The pivot
-    // sits low (y 200) so the bracket reads at the cover shot's top edge:
-    // rope, bracket and ball tell the whole story in one frame.
+    // sits high (y 90): in the cover shot's zoom the cable enters from
+    // the top edge, and the bracket stays out of frame.
     ctx.strokeStyle = '#3a3f46';
     ctx.lineWidth = 8;
     ctx.beginPath();
-    ctx.moveTo(880, 200);
-    ctx.lineTo(880, 150);
-    ctx.lineTo(940, 150);
+    ctx.moveTo(880, 90);
+    ctx.lineTo(880, 40);
+    ctx.lineTo(940, 40);
     ctx.stroke();
     ctx.fillStyle = '#3a3f46';
-    ctx.fillRect(868, 194, 24, 12);
+    ctx.fillRect(868, 84, 24, 12);
     ctx.fillStyle = '#e8e4d8';
     ctx.font = 'bold 13px system-ui, sans-serif';
     ctx.fillText(`WRECKING BALLS: ${'●'.repeat(world.ballsLeft)}${'○'.repeat(Math.max(0, 3 - world.ballsLeft))}`, 905, 120);
@@ -466,7 +467,7 @@ function drawBeam(ctx, part) {
 
 function drawRope(ctx, part) {
   const material = MATERIALS.rope;
-  // Each link is coloured by its own strain, like a beam: the rope is a
+  // The rope is coloured by its worst link, like a beam: it is a
   // load-bearing part (it holds a 16-mass ball at 26-32% of breaking
   // strain), so its load reads instead of hiding behind a flat colour.
   // The calm colour is a neutral cream-grey, so the stressed colour stands
@@ -498,16 +499,24 @@ function drawRope(ctx, part) {
     }
     ctx.stroke();
   }
+  // One continuous stroke in the worst-link colour: per-link colours
+  // made the rope read as stripes (adjacent links at different strains),
+  // and the stress signal is the worst link, not each link. A broken
+  // link still breaks the path, so a snapped rope shows its gap.
+  const coreColor = maxRatio < 0.25 ? material.color : mixColor('#ffb703', '#ff3b2f', Math.min(1, (maxRatio - 0.25) / 0.4));
+  ctx.strokeStyle = coreColor;
+  ctx.lineWidth = loaded ? 4 : 3;
+  ctx.beginPath();
+  let coreStarted = false;
   for (const c of part.constraints) {
-    if (c.broken) continue;
-    const ratio = Math.abs(c.strain) / Math.max(0.01, c.breakStrain);
-    ctx.strokeStyle = ratio < 0.25 ? material.color : mixColor('#ffb703', '#ff3b2f', Math.min(1, (ratio - 0.25) / 0.4));
-    ctx.lineWidth = loaded ? 4 : 3;
-    ctx.beginPath();
-    ctx.moveTo(c.a.x, c.a.y);
+    if (c.broken) { coreStarted = false; continue; }
+    if (!coreStarted) {
+      ctx.moveTo(c.a.x, c.a.y);
+      coreStarted = true;
+    }
     ctx.lineTo(c.b.x, c.b.y);
-    ctx.stroke();
   }
+  ctx.stroke();
   if (!loaded) {
     ctx.strokeStyle = material.dark;
     ctx.lineWidth = 1;

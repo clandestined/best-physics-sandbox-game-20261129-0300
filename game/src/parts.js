@@ -223,13 +223,9 @@ export function makeWreckingBall(engine, craneX, craneY, dropX) {
   // A long rope: the ball must swing INTO the castle's midsection, not
   // just graze its top row. With the old 170px drop the ball's lowest
   // point sat above the castle top, so three balls barely dented it.
-  // The crane hangs low (pivot y 200) so its bracket reads in the cover
-  // shot's top edge: the rope is 220px, the ball rests at pivot + 240,
-  // still mid-castle, and the shorter pendulum drops further from its
-  // release point, so it hits at least as hard as the old 320px rope.
-  const rope = makeRope(engine, craneX, craneY, dropX, craneY + 220);
+  const rope = makeRope(engine, craneX, craneY, dropX, craneY + 320);
   rope.particles[0].invMass = 0;
-  const ball = makeBall(engine, dropX, craneY + 240, 26);
+  const ball = makeBall(engine, dropX, craneY + 340, 26);
   // Much heavier than a whole crate (a crate's four corners mass ~6.4),
   // so the ball plows through instead of bouncing off the first crate
   // it meets. The long rope lets it swing deep into the castle's

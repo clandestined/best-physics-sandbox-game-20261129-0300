@@ -91,7 +91,10 @@ function updateHud() {
   const repairButton = document.getElementById('btn-repair');
   repairButton.disabled = !world.buildSnapshot;
   const undoButton = document.getElementById('btn-undo');
-  undoButton.disabled = !world.parts.some((part) => part.id > 0);
+  // Demolition has a 0 budget: the player can never place a part there,
+  // so Undo must never look active in it — staged demo parts (or a
+  // leftover id > 0 part) used to enable it.
+  undoButton.disabled = world.challenge.budget === 0 || !world.parts.some((part) => part.id > 0);
   if (world.challengeId === 'demo') {
     ballButton.textContent = `💣 Ball (${world.ballsLeft} left)`;
     ballButton.disabled = world.ballsLeft <= 0;

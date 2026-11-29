@@ -410,7 +410,7 @@ export function dropWreckingBall(world, dropX) {
   world.ballsLeft -= 1;
   world.ballsUsed += 1;
   const releaseX = dropX ?? 680 + Math.random() * 60;
-  const { rope, ball } = makeWreckingBall(world.engine, 880, 200, releaseX);
+  const { rope, ball } = makeWreckingBall(world.engine, 880, 90, releaseX);
   rope.id = -700 - world.ballsLeft;
   ball.id = -710 - world.ballsLeft;
   world.parts.push(rope, ball);
